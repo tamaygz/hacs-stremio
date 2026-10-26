@@ -106,7 +106,7 @@ REMOVE_FROM_LIBRARY_SCHEMA = ENTRY_SCHEMA.extend(
 
 HANDOVER_SCHEMA = ENTRY_SCHEMA.extend(
     {
-        vol.Required(ATTR_DEVICE_ID): cv.entity_id,
+        vol.Optional(ATTR_DEVICE_ID): cv.entity_id,
         vol.Optional(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_STREAM_URL): cv.string,
         vol.Optional(ATTR_METHOD): vol.In(["auto", "airplay", "vlc", "direct"]),
@@ -462,7 +462,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
         )
 
-        device_id = call.data[ATTR_DEVICE_ID]
+        device_id = call.data.get(ATTR_DEVICE_ID)
         media_id = call.data.get(ATTR_MEDIA_ID)
         stream_url = call.data.get(ATTR_STREAM_URL)
         media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")

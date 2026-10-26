@@ -23,6 +23,7 @@ from custom_components.stremio.const import (
     SERVICE_SET_CURRENTLY_WATCHING,
     SERVICE_MARK_WATCHED,
     SERVICE_UPDATE_WATCH_PROGRESS,
+    CONF_APPLE_TV_ENTITY_ID,
 )
 from custom_components.stremio.services import (
     async_setup_services,
@@ -386,6 +387,74 @@ class TestHandoverService:
                 media_id="tt0903747", media_type="series", season=2, episode=3
             )
             mock_manager.handover.assert_called_once()
+
+
+class TestHandoverTargetResolution:
+    """device_id is optional: the integration options supply the target."""
+
+    @staticmethod
+    async def _call_handover(hass, data):
+        with patch(
+            "custom_components.stremio.playback_helpers.HandoverManager"
+        ) as mock_handover:
+            mock_manager = MagicMock()
+            mock_manager.handover = AsyncMock(return_value={"success": True})
+            mock_handover.return_value = mock_manager
+            await hass.services.async_call(
+                DOMAIN, SERVICE_HANDOVER_TO_APPLE_TV, data, blocking=True
+            )
+            return mock_manager
+
+    @staticmethod
+    def _add_configured_entity(hass, entity_id):
+        from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+        MockConfigEntry(
+            domain=DOMAIN,
+            entry_id="test_entry",
+            options={CONF_APPLE_TV_ENTITY_ID: entity_id},
+        ).add_to_hass(hass)
+
+    @pytest.mark.asyncio
+    async def test_requested_entity_used_when_present(
+        self, mock_service_hass, mock_coordinator
+    ):
+        """A requested media_player is used as the target."""
+        mock_coordinator.data = {"current_watching": None}
+        mock_service_hass.states.async_set("media_player.living_room", "idle")
+        await async_setup_services(mock_service_hass)
+
+        manager = await self._call_handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.mkv",
+                "method": "vlc",
+            },
+        )
+
+        assert manager.handover.call_args.kwargs["device_identifier"] == (
+            "media_player.living_room"
+        )
+
+    @pytest.mark.asyncio
+    async def test_omitted_device_uses_configured(
+        self, mock_service_hass, mock_coordinator
+    ):
+        """An omitted device_id uses the configured default."""
+        mock_coordinator.data = {"current_watching": None}
+        mock_service_hass.states.async_set("media_player.bedroom", "idle")
+        self._add_configured_entity(mock_service_hass, "media_player.bedroom")
+        await async_setup_services(mock_service_hass)
+
+        manager = await self._call_handover(
+            mock_service_hass,
+            {"stream_url": "https://example.com/a.mkv", "method": "vlc"},
+        )
+
+        assert manager.handover.call_args.kwargs["device_identifier"] == (
+            "media_player.bedroom"
+        )
 
 
 class TestServiceRegistration:
