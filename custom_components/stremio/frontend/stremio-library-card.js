@@ -7,6 +7,8 @@
  * @extends LitElement
  */
 
+import { isAppleTvEntity, runOpenInStremioScript } from './stremio-card-utils.js';
+
 // Safe LitElement access - wait for HA frontend to be ready
 const loadCardHelpers = async () => {
   if (customElements.get("ha-panel-lovelace")) {
@@ -732,6 +734,8 @@ class StremioLibraryCard extends LitElement {
   }
 
   _openInStremio(item) {
+    // Run an HA script instead (e.g. wake the TV and open the Stremio app on it)
+    if (runOpenInStremioScript(this._hass, this.config)) return;
     const type = item.type === 'series' ? 'series' : 'movie';
     const id = item.imdb_id || item.id;
     
@@ -906,7 +910,8 @@ class StremioLibraryCard extends LitElement {
           imdb_id: item.imdb_id || item.id,
         },
         streams,
-        this.config.apple_tv_entity
+        this.config.apple_tv_entity,
+        { showCopy: this.config.show_copy_button !== false }
       );
     } else {
       // Fallback: Create dialog directly
@@ -923,6 +928,7 @@ class StremioLibraryCard extends LitElement {
       };
       dialog.streams = streams;
       dialog.appleTvEntity = this.config.apple_tv_entity;
+      dialog.showCopy = this.config.show_copy_button !== false;
       dialog.open = true;
     }
   }
@@ -1439,20 +1445,7 @@ class StremioLibraryCardEditor extends LitElement {
 
     // Find Apple TV media_player entities
     this._appleTvEntities = Object.keys(this.hass.states)
-      .filter(entityId => {
-        const state = this.hass.states[entityId];
-        if (!entityId.startsWith('media_player.')) return false;
-
-        const id = entityId.toLowerCase();
-        const name = (state.attributes.friendly_name || '').toLowerCase();
-        const app = (state.attributes.app_name || '').toLowerCase();
-        const manufacturer = (state.attributes.manufacturer || '').toLowerCase();
-        const model = (state.attributes.model || '').toLowerCase();
-
-        return id.includes('apple_tv') || id.includes('appletv') ||
-          name.includes('apple tv') || app.includes('apple tv') ||
-          manufacturer.includes('apple') || model.includes('apple tv');
-      })
+      .filter((entityId) => isAppleTvEntity(this.hass, entityId, { guess: true }))
       .map(entityId => ({
         entity_id: entityId,
         friendly_name: this.hass.states[entityId].attributes.friendly_name || entityId,
@@ -1720,6 +1713,7 @@ class StremioLibraryCardEditor extends LitElement {
                 .value=${this._config.apple_tv_entity || ''}
                 .configValue=${'apple_tv_entity'}
                 .includeDomains=${['media_player']}
+                .entityFilter=${(stateObj) => isAppleTvEntity(this.hass, stateObj.entity_id)}
                 label="Apple TV Entity"
                 allow-custom-entity
                 @value-changed=${this._valueChanged}
