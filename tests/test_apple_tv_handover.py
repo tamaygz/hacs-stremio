@@ -68,3 +68,24 @@ async def test_pick_device_several_discovered_raises():
     )
     with pytest.raises(HomeAssistantError, match="Living Room TV, Bedroom TV"):
         await _async_pick_device(manager, {}, "airplay")
+
+
+@pytest.mark.parametrize(
+    ("url", "valid"),
+    [
+        ("https://cdn.example.com/v.mkv?redirect=localhost", True),
+        ("http://192.168.1.5:8080/v.mkv", True),
+        ("https://cdn.example.com/v?ip=127.0.0.1", True),
+        ("http://localhost:11470/v.mkv", False),
+        ("http://127.0.0.1/v.mkv", False),
+        ("http://[::1]/v.mkv", False),
+        ("http://[::1/v.mkv", False),
+        ("ftp://host/v.mkv", False),
+    ],
+)
+def test_validate_stream_url_checks_the_host_not_the_text(url: str, valid: bool):
+    """Loopback is judged from the parsed host; errors never echo the URL."""
+    ok, error = HandoverManager.validate_stream_url(url)
+    assert ok is valid
+    if not ok:
+        assert "v.mkv" not in error

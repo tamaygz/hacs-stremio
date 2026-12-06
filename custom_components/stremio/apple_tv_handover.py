@@ -16,10 +16,12 @@ and supports HLS (.m3u8) and MP4 streams.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -115,19 +117,26 @@ class HandoverManager:
         if not url:
             return False, "Stream URL is empty"
 
-        if not url.startswith(("http://", "https://")):
-            return (
-                False,
-                f"Invalid URL scheme. Expected http:// or https://, got: {url[:50]}",
-            )
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+        except ValueError:
+            return False, "Stream URL is malformed"
 
-        # Check for common problematic patterns
-        if "localhost" in url or "127.0.0.1" in url:
+        if parts.scheme not in ("http", "https") or not host:
+            # Never echo the URL: it may carry credentials
+            return False, "Invalid URL. Expected an http:// or https:// URL with a host"
+
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None  # A hostname, not an IP literal
+
+        if host == "localhost" or (ip is not None and ip.is_loopback):
             return False, "Localhost URLs are not accessible from Apple TV"
 
-        if "192.168." in url or "10.0." in url or "172.16." in url:
-            # Local network - this is fine, just log a debug message
-            _LOGGER.debug("Stream URL is on local network: %s", redact_url(url))
+        if ip is not None and ip.is_private:
+            _LOGGER.debug("Stream URL is on local network: %s", host)
 
         return True, None
 
