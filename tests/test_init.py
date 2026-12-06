@@ -10,7 +10,7 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from custom_components.stremio.const import CONF_AUTH_KEY, DOMAIN
+from custom_components.stremio.const import DOMAIN
 
 
 @pytest.mark.asyncio

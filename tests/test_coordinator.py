@@ -11,7 +11,6 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.stremio.const import (
     DEFAULT_PLAYER_SCAN_INTERVAL,
-    DEFAULT_LIBRARY_SCAN_INTERVAL,
 )
 from custom_components.stremio.coordinator import StremioDataUpdateCoordinator
 from custom_components.stremio.stremio_client import (
