@@ -26,8 +26,8 @@ def get_testing_dashboard_config(entity_id: str) -> dict[str, Any]:
         Dashboard configuration dictionary
     """
     # Extract the sensor entity IDs from the media player entity ID
-    # Expected format: media_player.stremio_<user_id>_stremio
-    # Sensor format: sensor.stremio_<user_id>_<sensor_type>
+    # New installs: media_player.stremio -> sensor.stremio_<sensor_type>
+    # Older installs: media_player.stremio_<user_id>_stremio -> sensor.stremio_<user_id>_<sensor_type>
     base_id = entity_id.replace("media_player.", "sensor.").replace("_stremio", "")
 
     continue_watching_sensor = f"{base_id}_continue_watching_count"

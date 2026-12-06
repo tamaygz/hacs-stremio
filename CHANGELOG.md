@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The device is now named "Stremio" instead of "Stremio <email>", so new installs get the entity IDs the docs and examples use (`sensor.stremio_library_count`, `media_player.stremio`, ...) and the email no longer appears in entity IDs or the device name. Examples and docs now only name entities that exist.
+- **Upgrade note:** existing installs keep their current entity IDs. To get the documented IDs, use **Recreate entity IDs** on the Stremio device page, then update automations that use the old IDs.
+
 ## [0.4.0] - 2025-01-XX
 
 ### Added

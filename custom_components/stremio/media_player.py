@@ -88,6 +88,8 @@ class StremioMediaPlayer(
         self._attr_unique_id = f"{entry.entry_id}_media_player"
         self._attr_translation_key = "stremio"
         self._attr_has_entity_name = True
+        # Main feature of the device: take the device name, giving media_player.stremio.
+        self._attr_name = None
         self._attr_device_info = get_device_info(entry)
         # Track previous state to avoid unnecessary updates
         self._previous_state: MediaPlayerState | None = None

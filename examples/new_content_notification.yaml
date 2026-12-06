@@ -11,10 +11,10 @@ alias: "Stremio: New Content Notification"
 description: "Send notification when new content is added to Stremio library"
 
 trigger:
-  - platform: state
-    entity_id: binary_sensor.stremio_has_new_content
-    from: "off"
-    to: "on"
+  - platform: event
+    event_type: stremio_new_content
+    event_data:
+      action: added
 
 condition: []
 

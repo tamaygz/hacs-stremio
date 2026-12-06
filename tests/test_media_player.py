@@ -196,6 +196,8 @@ class TestStremioMediaPlayer:
         assert device_info is not None
         assert "identifiers" in device_info
         assert (DOMAIN, mock_config_entry.entry_id) in device_info["identifiers"]
+        # Takes the device name, so the entity ID is media_player.stremio.
+        assert player.name is None
 
     @pytest.mark.asyncio
     async def test_unique_id(

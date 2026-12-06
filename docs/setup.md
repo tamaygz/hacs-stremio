@@ -64,7 +64,7 @@ After setup, the following entities are created:
 
 ### Sensors
 
-- `sensor.stremio_current_media` - Currently playing media
+- `sensor.stremio_current_watching` - Currently playing media
 - `sensor.stremio_last_watched` - Last watched media
 - `sensor.stremio_library_count` - Total library items
 - `sensor.stremio_continue_watching_count` - Items in progress
