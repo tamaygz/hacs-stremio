@@ -105,9 +105,7 @@ async def test_coordinator_fetch_data_auth_failure(
         side_effect=StremioAuthError("Invalid credentials")
     )
 
-    # Ensure the config entry has the async_start_reauth method as a mock
-    if not hasattr(mock_config_entry, "async_start_reauth"):
-        mock_config_entry.async_start_reauth = MagicMock()
+    mock_config_entry.async_start_reauth = MagicMock()
 
     coordinator = StremioDataUpdateCoordinator(
         hass=hass,
@@ -120,12 +118,9 @@ async def test_coordinator_fetch_data_auth_failure(
     assert coordinator.config_entry == mock_config_entry
 
     # Call update which should raise and trigger reauth
-    try:
+    with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
-        assert False, "Should have raised UpdateFailed"
-    except UpdateFailed:
-        # Expected - test passed
-        pass
+    mock_config_entry.async_start_reauth.assert_called_once_with(hass)
 
 
 @pytest.mark.asyncio
