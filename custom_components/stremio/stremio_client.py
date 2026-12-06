@@ -127,7 +127,21 @@ class StremioClient:
         """POST to the Stremio API and return the decoded JSON body.
 
         The single place where HTTP errors are translated into Stremio errors.
+        An authed call that gets a 401 logs in again once and is retried.
         """
+        try:
+            return await self._post_once(url, payload, what)
+        except StremioAuthError:
+            if "authKey" not in payload:
+                raise  # the login call itself: a 401 means bad credentials
+            _LOGGER.info("Stremio session expired, logging in again (%s)", what)
+            payload = {**payload, "authKey": await self.async_authenticate()}
+            return await self._post_once(url, payload, what)
+
+    async def _post_once(
+        self, url: str, payload: dict[str, Any], what: str
+    ) -> dict[str, Any]:
+        """Send one POST; see _post."""
         try:
             session = await self._get_session()
             async with session.post(url, json=payload) as response:

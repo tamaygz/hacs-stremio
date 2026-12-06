@@ -545,3 +545,61 @@ class TestSingleLibraryFetch:
         assert [i["imdb_id"] for i in library] == ["tt0000001", "tt0000002"]
         assert [i["imdb_id"] for i in watching] == ["tt0000001"]
         assert watching[0]["progress"] == 5
+
+
+def _session_with(*responses):
+    """Mock session whose successive POSTs return (status, json body)."""
+    session = MagicMock()
+    ctxs = []
+    for status, body in responses:
+        resp = MagicMock(status=status)
+        resp.json = AsyncMock(return_value=body)
+        resp.text = AsyncMock(return_value="")
+        ctx = MagicMock()
+        ctx.__aenter__ = AsyncMock(return_value=resp)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+        ctxs.append(ctx)
+    session.post.side_effect = ctxs
+    return session
+
+
+class TestSessionExpiry:
+    """Regression: an expired authKey triggers one automatic re-login."""
+
+    @pytest.mark.asyncio
+    async def test_401_relogs_in_and_retries_with_new_key(self):
+        """datastoreGet 401 -> login -> retry with the new authKey succeeds."""
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "old_key"
+        session = _session_with(
+            (401, None),
+            (200, {"result": {"authKey": "new_key", "_id": "u1"}}),
+            (200, {"result": [{"_id": "tt1", "name": "M", "type": "movie"}]}),
+        )
+
+        with patch.object(client, "_get_session", AsyncMock(return_value=session)):
+            library = await client.async_get_library()
+
+        assert [i["imdb_id"] for i in library] == ["tt1"]
+        calls = session.post.call_args_list
+        assert len(calls) == 3
+        assert calls[0].kwargs["json"]["authKey"] == "old_key"
+        assert calls[2].kwargs["json"]["authKey"] == "new_key"
+        assert client._auth_key == "new_key"
+
+    @pytest.mark.asyncio
+    async def test_401_and_failed_relogin_raises_auth_error(self):
+        """If the re-login is refused too, StremioAuthError reaches the caller."""
+        from custom_components.stremio.stremio_client import StremioAuthError
+
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "old_key"
+        session = _session_with((401, None), (401, None))
+
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            pytest.raises(StremioAuthError),
+        ):
+            await client.async_get_library()
+
+        assert session.post.call_count == 2
