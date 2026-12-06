@@ -4,7 +4,7 @@ Add these config options:
 | **Stream Quality Preference** | Prefer 4K, 1080p, 720p | Filter streams by quality | ✅ DONE |
 
 Add these entities to our stremio devices:
-| **`has_new_episodes`** | True if any series has unwatched episodes | ✅ DONE |
+| **`has_new_episodes`** | "Series In Progress": true if any series is in continue watching (no new-release detection) | ✅ DONE |
 
 ~~Update the Catalog related UI Cards:~~
 ~~- Selecting media should behave like the library cards~~
@@ -77,7 +77,7 @@ Update related docs & tests.
 
 | Binary Sensor | Description |
 |---------------|-------------|
-| **`has_new_episodes`** | True if any series has unwatched episodes |
+| **`has_new_episodes`** | "Series In Progress": true if any series is in continue watching (no new-release detection) |
 | **`stremio_server_reachable`** | Health check for Stremio server connection |
 
 ### Buttons

@@ -32,18 +32,17 @@ class StremioBinarySensorEntityDescription(BinarySensorEntityDescription):
     attributes_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
-def _get_series_with_new_episodes(data: dict[str, Any]) -> list[dict[str, str]]:
-    """Get list of series that have unwatched episodes.
+def _get_series_in_progress(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Get the series in the continue watching list.
 
-    A series is considered to have new episodes if:
-    1. It's in the continue watching list (meaning it has been partially watched)
-    2. It's of type "series"
+    This says nothing about newly released episodes: Stremio's continue
+    watching list only tells us which series the user is partway through.
 
     Args:
         data: Coordinator data
 
     Returns:
-        List of series with unwatched episodes (title and imdb_id)
+        List of series in progress (title, imdb_id, season, episode)
     """
     continue_watching = data.get("continue_watching", [])
     series_list = []
@@ -95,13 +94,14 @@ BINARY_SENSOR_TYPES: tuple[StremioBinarySensorEntityDescription, ...] = (
         },
     ),
     StremioBinarySensorEntityDescription(
+        # key kept so existing installs keep their unique_id and entity ID
         key="has_new_episodes",
-        name="Has New Episodes",
+        name="Series In Progress",
         icon="mdi:television-play",
-        value_fn=lambda data: len(_get_series_with_new_episodes(data)) > 0,
+        value_fn=lambda data: len(_get_series_in_progress(data)) > 0,
         attributes_fn=lambda data: {
-            "count": len(_get_series_with_new_episodes(data)),
-            "series": _get_series_with_new_episodes(data),
+            "count": len(_get_series_in_progress(data)),
+            "series": _get_series_in_progress(data),
         },
     ),
 )

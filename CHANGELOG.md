@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The device is now named "Stremio" instead of "Stremio <email>", so new installs get the entity IDs the docs and examples use (`sensor.stremio_library_count`, `media_player.stremio`, ...) and the email no longer appears in entity IDs or the device name. Examples and docs now only name entities that exist.
 - **Upgrade note:** existing installs keep their current entity IDs. To get the documented IDs, use **Recreate entity IDs** on the Stremio device page, then update automations that use the old IDs.
+- The "Has New Episodes" binary sensor is renamed "Series In Progress": it is on whenever a series is in continue watching and never detected new releases. New installs get `binary_sensor.stremio_series_in_progress`; existing installs keep `binary_sensor.stremio_has_new_episodes`.
 
 ## [0.4.0] - 2025-01-XX
 

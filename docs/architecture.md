@@ -262,7 +262,7 @@ Stremio API reports playback change
 - **Binary Sensors**: is_watching, has_continue_watching, has_new_episodes
 - Simple on/off based on coordinator data
 - `is_watching` - On while something was watched in Stremio in the last 10 minutes
-- `has_new_episodes` - On when any series in continue watching has unwatched episodes
+- `has_new_episodes` (named "Series In Progress") - On when any series is in continue watching; it does not detect new releases
 
 ### `media_player.py`
 - **`StremioMediaPlayer`**: Full media player entity
