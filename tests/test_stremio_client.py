@@ -567,6 +567,14 @@ class TestPlaybackStateWrites:
         assert state["watched"] == bitfield
         assert state["flaggedWatched"] == 1
 
+    @pytest.mark.asyncio
+    async def test_mark_watched_clears_resume_position(self):
+        state = await self._write(
+            "async_mark_watched", {"timeOffset": 2400000}, duration=2700
+        )
+        assert state["timeOffset"] == 0
+        assert state["flaggedWatched"] == 1
+
 
 class TestSingleLibraryFetch:
     """Regression: one datastoreGet per poll serves library and continue watching."""

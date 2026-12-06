@@ -1198,12 +1198,13 @@ class StremioClient:
                     watched_time_to_record = duration_value
                 if watched_time_to_record > 0:
                     state["timeWatched"] = watched_time_to_record
-                    state["timeOffset"] = duration_value or watched_time_to_record
                     state["overallTimeWatched"] = max(
                         int(state.get("overallTimeWatched", 0)),
                         watched_time_to_record,
                     )
 
+                # Stremio lists timeOffset > 0 in Continue Watching; its player resets it when finished.
+                state["timeOffset"] = 0
                 # state["watched"] is Stremio's watched-episodes bitfield, not a time: leave it.
                 state["lastWatched"] = now
                 current_times_watched = int(state.get("timesWatched", 0))
