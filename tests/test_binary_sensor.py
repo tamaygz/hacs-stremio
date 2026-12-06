@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from unittest.mock import MagicMock
 
@@ -152,6 +155,26 @@ class TestHasNewEpisodesBinarySensor:
         )
         sensor = StremioBinarySensor(mock_coordinator, mock_config_entry, description)
         return sensor
+
+    def test_named_series_in_progress_with_unchanged_unique_id(
+        self, mock_config_entry, new_episodes_sensor
+    ):
+        """It is named for what it measures; key/unique_id stay for old installs."""
+        translations = json.loads(
+            (
+                Path(__file__).parent.parent
+                / "custom_components/stremio/translations/en.json"
+            ).read_text(encoding="utf-8")
+        )
+        assert (
+            translations["entity"]["binary_sensor"]["has_new_episodes"]["name"]
+            == "Series In Progress"
+        )
+        assert new_episodes_sensor.entity_description.name == "Series In Progress"
+        assert (
+            new_episodes_sensor.unique_id
+            == f"{mock_config_entry.entry_id}_has_new_episodes"
+        )
 
     @pytest.mark.asyncio
     async def test_is_on_when_has_series_in_continue_watching(

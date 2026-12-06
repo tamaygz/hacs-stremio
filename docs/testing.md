@@ -292,7 +292,7 @@ xdg-open htmlcov/index.html  # Linux
 ### Binary Sensors
 - [ ] Is watching toggles correctly
 - [ ] Has continue watching toggles when items in progress
-- [ ] Has new episodes detects series with unwatched content
+- [ ] Series In Progress is on when a series is in continue watching
 
 ### Media Player
 - [ ] State reflects playback status

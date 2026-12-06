@@ -14,15 +14,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .apple_tv_handover import HandoverError, HandoverManager
 from .const import (
-    CONF_ADDON_STREAM_ORDER,
-    CONF_APPLE_TV_CREDENTIALS,
-    CONF_APPLE_TV_IDENTIFIER,
-    CONF_HANDOVER_METHOD,
-    CONF_STREAM_QUALITY_PREFERENCE,
-    DEFAULT_HANDOVER_METHOD,
-    DEFAULT_STREAM_QUALITY_PREFERENCE,
     DOMAIN,
     EVENT_NEW_CONTENT,
     SERVICE_ADD_TO_LIBRARY,
@@ -43,7 +35,7 @@ from .const import (
     SERVICE_UPDATE_WATCH_PROGRESS,
 )
 from .coordinator import StremioDataUpdateCoordinator
-from .playback_helpers import async_update_playback_state_after_handover
+from .playback_helpers import async_handover
 from .stremio_client import StremioClient, StremioConnectionError
 
 _LOGGER = logging.getLogger(__name__)
@@ -332,7 +324,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_get_streams(call: ServiceCall) -> ServiceResponse:  # type: ignore[return-value]
         """Handle get_streams service call."""
-        _, client, entry_id = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_id = call.data[ATTR_MEDIA_ID]
         media_type = call.data[ATTR_MEDIA_TYPE]
@@ -349,35 +341,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             episode,
         )
 
-        # Get user preferences from config entry options
-        entry = hass.config_entries.async_get_entry(entry_id)
-        addon_order = None
-        quality_preference = DEFAULT_STREAM_QUALITY_PREFERENCE
-        if entry:
-            addon_order_raw = entry.options.get(CONF_ADDON_STREAM_ORDER)
-            if addon_order_raw:
-                # Handle both list (from new selector) and string (legacy) formats
-                if isinstance(addon_order_raw, list):
-                    addon_order = addon_order_raw
-                else:
-                    # Parse multiline text to list (legacy format)
-                    addon_order = [
-                        line.strip()
-                        for line in addon_order_raw.split("\n")
-                        if line.strip()
-                    ]
-            quality_preference = entry.options.get(
-                CONF_STREAM_QUALITY_PREFERENCE, DEFAULT_STREAM_QUALITY_PREFERENCE
-            )
-
         try:
             streams = await client.async_get_streams(
                 media_id=media_id,
                 media_type=media_type,
                 season=season,
                 episode=episode,
-                addon_order=addon_order,
-                quality_preference=quality_preference,
             )
 
             return {
@@ -502,152 +471,19 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if media_id:
             _validate_series_fields(media_type, season, episode)
 
-        # Get configured default method from entry options
-        entry = hass.config_entries.async_get_entry(entry_id)
-        configured_method = DEFAULT_HANDOVER_METHOD
-        if entry:
-            configured_method = entry.options.get(
-                CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
-            )
-
-        # Use service call method if provided, otherwise use configured default
-        method = call.data.get(ATTR_METHOD) or configured_method
-
-        _LOGGER.info(
-            "Handover to Apple TV: device=%s, media=%s, method=%s",
-            device_id,
-            media_id,
-            method,
-        )
-
-        # Track media info for updating coordinator after handover
-        media_info: dict = {}
-
-        # Get stream URL if not provided
-        if not stream_url:
-            if not media_id:
-                # Try to get from current watching
-                if coordinator.data is None:
-                    raise ServiceValidationError(
-                        "Coordinator data not available",
-                        translation_domain=DOMAIN,
-                        translation_key="no_data_available",
-                    )
-                current = coordinator.data.get("current_watching")
-                if not current:
-                    raise ServiceValidationError(
-                        "No media_id provided and nothing currently watching",
-                        translation_domain=DOMAIN,
-                        translation_key="no_media_for_handover",
-                    )
-                media_id = current.get("imdb_id")
-                media_type = current.get("type", "movie")
-                season = current.get("season")
-                episode = current.get("episode")
-                # Copy existing media info
-                media_info = {
-                    "title": current.get("title"),
-                    "type": media_type,
-                    "imdb_id": media_id,
-                    "poster": current.get("poster"),
-                    "year": current.get("year"),
-                    "season": season,
-                    "episode": episode,
-                    "episode_title": current.get("episode_title"),
-                    "progress": current.get("progress", 0),
-                    "duration": current.get("duration", 0),
-                    "progress_percent": current.get("progress_percent", 0),
-                    "time_offset": current.get("time_offset", 0),
-                }
-            else:
-                media_info = {
-                    "imdb_id": media_id,
-                    "type": media_type,
-                    "season": season,
-                    "episode": episode,
-                }
-
-            try:
-                streams = await client.async_get_streams(
-                    media_id=media_id,
-                    media_type=media_type,
-                    season=season,
-                    episode=episode,
-                )
-                if streams:
-                    stream_url = streams[0].get("url")
-            except StremioConnectionError as err:
-                raise HomeAssistantError(f"Failed to get stream URL: {err}") from err
-        else:
-            # Stream URL was provided directly, build minimal media info
-            media_info = {
-                "imdb_id": media_id,
-                "type": media_type,
-                "season": season,
-                "episode": episode,
-            }
-
-        if not stream_url:
-            raise ServiceValidationError(
-                "Could not determine stream URL",
-                translation_domain=DOMAIN,
-                translation_key="no_stream_url",
-            )
-
-        # Get current watching title for display
-        title = media_info.get("title")
-        if not title and coordinator.data:
-            current = coordinator.data.get("current_watching")
-            if current:
-                title = current.get("title")
-                # Update media_info with title if we found it
-                if title:
-                    media_info["title"] = title
-
-        # Get stored Apple TV credentials from config entry options
-        entry = hass.config_entries.async_get_entry(entry_id)
-        credentials = None
-        device_identifier = None
-        if entry:
-            credentials = entry.options.get(CONF_APPLE_TV_CREDENTIALS)
-            device_identifier = entry.options.get(CONF_APPLE_TV_IDENTIFIER)
-
-        # Use HandoverManager for proper handover with credentials
-        handover_manager = HandoverManager(
+        await async_handover(
             hass,
-            credentials=credentials,
-            device_identifier=device_identifier,
+            coordinator,
+            client,
+            hass.config_entries.async_get_entry(entry_id),
+            device_id=device_id,
+            media_id=media_id,
+            stream_url=stream_url,
+            media_type=media_type,
+            season=season,
+            episode=episode,
+            method=call.data.get(ATTR_METHOD),
         )
-
-        try:
-            result = await handover_manager.handover(
-                device_identifier=device_id,
-                stream_url=stream_url,
-                method=method,
-                title=title,
-            )
-
-            _LOGGER.info("Handover result: %s", result)
-
-            # Update the current media on the Stremio device coordinator
-            coordinator.set_current_media(media_info, stream_url)
-            await async_update_playback_state_after_handover(
-                client=client,
-                media_id=media_id,
-                media_type=media_info.get("type"),
-                season=media_info.get("season"),
-                episode=media_info.get("episode"),
-                progress=media_info.get("progress"),
-                duration=media_info.get("duration"),
-            )
-
-        except HandoverError as err:
-            raise HomeAssistantError(f"Handover failed: {err}") from err
-
-        # Playback events come from the coordinator only; never put stream_url
-        # (may embed debrid API keys) on the event bus.
-        # Schedule a refresh after a short delay to allow Stremio's backend to sync
-        coordinator.schedule_refresh_after_playback()
 
     def _playback_handler(client_method: str, action: str):
         """Build a handler for one of the playback-state services."""

@@ -44,7 +44,7 @@
         }
       },
       "has_new_episodes": {
-        "name": "Has New Episodes",
+        "name": "Series In Progress",
         "state_attributes": {
           "count": {
             "name": "Count"

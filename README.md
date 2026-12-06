@@ -52,11 +52,13 @@ A comprehensive Home Assistant Custom Component (HACS) integration that connects
 
 ## 🎯 Entities Created
 
+Entity IDs below are what a new install gets. Installs set up before 0.6.1 keep their old IDs (which contain the account email, e.g. `sensor.stremio_you_example_com_library_count`); to switch, use **Recreate entity IDs** on the Stremio device page. A second account gets a `_2` suffix. The binary sensor formerly named "Has New Episodes" is now "Series In Progress"; existing installs keep `binary_sensor.stremio_has_new_episodes`.
+
 ### Sensors
 
 | Entity                                   | Description             |
 | ---------------------------------------- | ----------------------- |
-| `sensor.stremio_current_media`           | Currently playing media |
+| `sensor.stremio_current_watching`         | Currently playing media |
 | `sensor.stremio_last_watched`            | Last watched content    |
 | `sensor.stremio_library_count`           | Total library items     |
 | `sensor.stremio_continue_watching_count` | In-progress items       |
@@ -65,9 +67,9 @@ A comprehensive Home Assistant Custom Component (HACS) integration that connects
 
 | Entity                                      | Description                                |
 | ------------------------------------------- | ------------------------------------------ |
-| `binary_sensor.stremio_is_watching`         | On when media is currently being watched   |
+| `binary_sensor.stremio_is_watching`         | On while something was watched in Stremio in the last 10 minutes, or while a handed-over title plays on the configured Apple TV entity |
 | `binary_sensor.stremio_has_continue_watching` | On when there are items to continue watching |
-| `binary_sensor.stremio_has_new_episodes`    | On when any series has unwatched episodes  |
+| `binary_sensor.stremio_series_in_progress`  | On when any series is in your continue watching list (not a new-release alert) |
 
 ### Media Player
 
@@ -184,7 +186,7 @@ automation:
   - alias: "Cinema Mode"
     trigger:
       - platform: state
-        entity_id: binary_sensor.stremio_is_playing
+        entity_id: binary_sensor.stremio_is_watching
         to: "on"
     action:
       - service: light.turn_on

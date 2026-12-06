@@ -42,7 +42,7 @@ condition:
 action:
   # Get the most recent item from continue watching
   - variables:
-      resume_item: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0] }}"
+      resume_item: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0] }}"
       progress: "{{ resume_item.progress_percent | round(0) }}"
       title: "{{ resume_item.title }}"
       media_type: "{{ resume_item.type }}"
@@ -95,7 +95,7 @@ trigger:
 action:
   # Get the item to resume
   - variables:
-      resume_item: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0] }}"
+      resume_item: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0] }}"
 
   # Log what we're resuming
   - service: logbook.log
@@ -143,7 +143,7 @@ condition:
 
 action:
   - variables:
-      resume_item: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0] }}"
+      resume_item: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0] }}"
 
   # Small delay to let the Apple TV fully initialize
   - delay:
@@ -194,7 +194,7 @@ trigger:
       action: STREMIO_RESUME_LIVING_ROOM
 action:
   - variables:
-      resume_item: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0] }}"
+      resume_item: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0] }}"
   - service: stremio.handover_to_apple_tv
     data:
       device_name: "Apple TV Living Room"
@@ -213,7 +213,7 @@ trigger:
       action: STREMIO_RESUME_BEDROOM
 action:
   - variables:
-      resume_item: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0] }}"
+      resume_item: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0] }}"
   - service: stremio.handover_to_apple_tv
     data:
       device_name: "Bedroom Apple TV"
@@ -238,4 +238,4 @@ action:
   - service: logbook.log
     data:
       name: "Stremio"
-      message: "User dismissed resume offer for {{ state_attr('sensor.stremio_continue_watching', 'items')[0].title }}"
+      message: "User dismissed resume offer for {{ state_attr('sensor.stremio_continue_watching_count', 'items')[0].title }}"

@@ -135,7 +135,7 @@ automation:
 
 ### stremio_resume_available
 
-Fired when there's content available to resume watching. This event is fired on every coordinator update when resumable content exists (progress between 1% and 95%), allowing you to combine it with other triggers like device power-on events.
+Fired when there's content available to resume watching. It fires once when a title (or series episode) becomes resumable (progress between 1% and 95%), not on every update. Progress changes on the same item do not fire it again. To react to a device turning on, trigger on the device and read the Continue Watching sensor, as in the example below.
 
 **Event Data:**
 | Field | Type | Description |
@@ -170,8 +170,8 @@ automation:
         data:
           title: "📺 Continue Watching?"
           message: >
-            Resume {{ state_attr('sensor.stremio_continue_watching', 'items')[0].title }}?
-            {{ state_attr('sensor.stremio_continue_watching', 'items')[0].progress_percent | round(0) }}% complete
+            Resume {{ state_attr('sensor.stremio_continue_watching_count', 'items')[0].title }}?
+            {{ state_attr('sensor.stremio_continue_watching_count', 'items')[0].progress_percent | round(0) }}% complete
           data:
             actions:
               - action: RESUME_PLAYBACK
@@ -189,7 +189,7 @@ automation:
       - service: stremio.handover_to_apple_tv
         data:
           device_name: "Apple TV Living Room"
-          media_id: "{{ state_attr('sensor.stremio_continue_watching', 'items')[0].imdb_id }}"
+          media_id: "{{ state_attr('sensor.stremio_continue_watching_count', 'items')[0].imdb_id }}"
           resume: true
 ```
 

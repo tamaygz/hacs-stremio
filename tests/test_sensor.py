@@ -207,6 +207,9 @@ class TestSensorDeviceInfo:
         assert device_info is not None
         assert "identifiers" in device_info
         assert (DOMAIN, mock_config_entry.entry_id) in device_info["identifiers"]
+        # Entity IDs derive from the device name: keep it fixed and free of the email.
+        assert device_info.get("name") == "Stremio"
+        assert mock_config_entry.data["email"] not in device_info.get("name", "")
 
     @pytest.mark.asyncio
     async def test_unique_id(

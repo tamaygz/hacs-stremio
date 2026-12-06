@@ -8,9 +8,12 @@ from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from custom_components.stremio.const import (
+    CONF_APPLE_TV_ENTITY_ID,
     DEFAULT_PLAYER_SCAN_INTERVAL,
+    EVENT_RESUME_AVAILABLE,
 )
 from custom_components.stremio.coordinator import StremioDataUpdateCoordinator
 from custom_components.stremio.stremio_client import (
@@ -25,6 +28,9 @@ from tests.conftest import (
     MOCK_CURRENT_MEDIA,
     MOCK_USER_DATA,
 )
+
+# "Currently watching" needs a lastWatched inside the coordinator's window.
+NOW_ISO = dt_util.utcnow().isoformat()
 
 
 @pytest.fixture
@@ -160,7 +166,7 @@ async def test_coordinator_current_watching_detection(
                     "progress": 1800,  # 30 minutes
                     "duration": 7200,  # 2 hours
                     "imdb_id": "tt1234567",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 }
             ],
         )
@@ -178,6 +184,147 @@ async def test_coordinator_current_watching_detection(
     assert data.get("current_watching") is not None
     assert data["current_watching"]["title"] == "Test Movie"
     assert data["current_watching"]["progress_percent"] == 25.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("age", "is_current"), [(timedelta(weeks=3), False), (timedelta(minutes=2), True)]
+)
+async def test_coordinator_current_watching_requires_recent_watch(
+    hass: HomeAssistant, mock_config_entry, age, is_current
+):
+    """An unfinished title only counts as current if watched in the last 10 minutes."""
+    item = {
+        "title": "Test Movie",
+        "type": "movie",
+        "progress": 2880,
+        "duration": 7200,
+        "imdb_id": "tt1234567",
+        "watched_at": (dt_util.utcnow() - age).isoformat(),
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [item])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    resume = []
+    hass.bus.async_listen(EVENT_RESUME_AVAILABLE, resume.append)
+    data = await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert (data["current_watching"] is not None) is is_current
+    assert data["last_watched"]["imdb_id"] == "tt1234567"
+    # Old or not, an unfinished title can still be resumed
+    assert resume and resume[0].data["time_offset"] == 2880
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("progress", "duration", "is_current"),
+    [
+        (0, 7200, True),  # just handed over: Stremio holds a 1 ms placeholder
+        (0, 0, True),  # never played in Stremio: duration unknown
+        (7000, 7200, False),  # finished
+    ],
+)
+async def test_coordinator_just_started_title_is_current(
+    hass: HomeAssistant, mock_config_entry, progress, duration, is_current
+):
+    """A title seen just now is current even before it has any progress."""
+    older = {
+        "title": "Older Movie",
+        "type": "movie",
+        "progress": 2880,
+        "duration": 7200,
+        "imdb_id": "tt0000001",
+        "watched_at": (dt_util.utcnow() - timedelta(days=2)).isoformat(),
+    }
+    fresh = {
+        "title": "Fresh Movie",
+        "type": "movie",
+        "progress": progress,
+        "duration": duration,
+        "imdb_id": "tt0000002",
+        "watched_at": NOW_ISO,
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [older, fresh])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    data = await coordinator._async_update_data()
+
+    current = data["current_watching"]
+    assert (current is not None and current["imdb_id"] == "tt0000002") is is_current
+    if not is_current:
+        assert current is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tv_state", "is_current"), [("playing", True), ("idle", False)])
+async def test_handed_over_title_stays_current_while_apple_tv_plays(
+    hass: HomeAssistant, mock_config_entry, tv_state, is_current
+):
+    """Stremio stops updating lastWatched after a handover; the Apple TV state decides."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_APPLE_TV_ENTITY_ID: "media_player.living_room"},
+    )
+    hass.states.async_set("media_player.living_room", tv_state)
+    item = {
+        "title": "Handed Over",
+        "type": "movie",
+        "progress": 0,
+        "duration": 7200,
+        "imdb_id": "tt0000003",
+        "watched_at": (dt_util.utcnow() - timedelta(minutes=40)).isoformat(),
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [item])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+    coordinator.set_current_media({"title": "Handed Over", "imdb_id": "tt0000003"})
+
+    data = await coordinator._async_update_data()
+
+    assert (data["current_watching"] is not None) is is_current
+
+
+@pytest.mark.asyncio
+async def test_resume_available_fires_only_when_item_changes(
+    hass: HomeAssistant, mock_config_entry
+):
+    """resume_available fires once per resumable item, not on every poll."""
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=AsyncMock(), entry=mock_config_entry
+    )
+    resume = []
+    hass.bus.async_listen(EVENT_RESUME_AVAILABLE, resume.append)
+
+    def poll(imdb_id, percent=40):
+        item = {"imdb_id": imdb_id, "title": imdb_id, "progress_percent": percent}
+        coordinator._fire_events({"resume_item": item} if imdb_id else {})
+
+    poll("tt1")
+    poll("tt1", 50)  # same item, more progress: no event
+    poll("tt2")
+    poll(None)
+    poll("tt2")
+    await hass.async_block_till_done()
+
+    assert [e.data["media_id"] for e in resume] == ["tt1", "tt2", "tt2"]
 
 
 @pytest.mark.asyncio
@@ -232,6 +379,47 @@ async def test_coordinator_enriches_last_watched_without_current_watching(
 
 
 @pytest.mark.asyncio
+async def test_coordinator_caches_series_metadata_across_polls(
+    hass: HomeAssistant, mock_config_entry
+):
+    """Series metadata is fetched once while the series stays current."""
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            [],
+            [
+                {
+                    "title": "Breaking Bad",
+                    "type": "series",
+                    "progress": 1200,
+                    "duration": 3600,
+                    "season": 1,
+                    "episode": 1,
+                    "imdb_id": "tt0903747",
+                    "watched_at": NOW_ISO,
+                }
+            ],
+        )
+    )
+    mock_client.async_get_series_metadata = AsyncMock(
+        return_value={
+            "seasons": [{"number": 1, "episodes": [{"number": 1, "title": "Pilot"}]}]
+        }
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    await coordinator._async_update_data()
+    data = await coordinator._async_update_data()
+
+    mock_client.async_get_series_metadata.assert_awaited_once_with("tt0903747")
+    assert data["current_watching"]["episode_title"] == "Pilot"
+    assert data["resume_item"]["episode_title"] == "Pilot"
+
+
+@pytest.mark.asyncio
 async def test_coordinator_filters_malformed_library_and_continue_watching_items(
     hass: HomeAssistant, mock_config_entry
 ):
@@ -258,7 +446,7 @@ async def test_coordinator_filters_malformed_library_and_continue_watching_items
                     "season": 1,
                     "episode": 1,
                     "imdb_id": "tt0903747",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 },
             ],
         )
@@ -313,7 +501,7 @@ RAW_DATASTORE_ITEMS = [
         "type": "series",
         "removed": False,
         "state": {
-            "lastWatched": "2024-05-02T20:00:00.000Z",
+            "lastWatched": NOW_ISO,
             "timeOffset": 1200000,
             "duration": 2700000,
             "timeWatched": 1200000,
@@ -405,7 +593,7 @@ async def test_coordinator_event_firing(hass: HomeAssistant, mock_config_entry):
                     "progress": 1800,
                     "duration": 7200,
                     "imdb_id": "tt1234567",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 }
             ],
         )

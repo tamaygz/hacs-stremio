@@ -23,7 +23,8 @@ def get_device_info(entry: ConfigEntry) -> DeviceInfo:
     """
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name=f"Stremio {entry.data.get('email', 'Account')}",
+        # Plain "Stremio" so entity IDs read sensor.stremio_<name> and the email stays out of them.
+        name="Stremio",
         manufacturer="Stremio",
         model="Stremio Integration",
         entry_type=DeviceEntryType.SERVICE,

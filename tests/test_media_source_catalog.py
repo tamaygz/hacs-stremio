@@ -209,3 +209,73 @@ async def test_build_catalog_item_invalid(media_source):
     result = media_source._build_catalog_item(item)
 
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_stream_identifier_plays_picked_url_without_refetch(
+    media_source, mock_hass, mock_coordinator
+):
+    """Browse embeds the stream URL; resolve plays it without fetching streams."""
+    from homeassistant.components.media_source import MediaSourceItem
+
+    url = "https://debrid.example/dl/a b/file.mkv?token=x&sig=y#frag"
+    mock_hass.data = {"stremio": {"entry": {"coordinator": mock_coordinator}}}
+    mock_coordinator.data = {"library": []}
+    mock_coordinator.client.async_get_streams = AsyncMock(
+        return_value=[{"url": "https://other.example/x.mp4"}, {"url": url}]
+    )
+
+    browse = await media_source._build_streams_browse("streams/series/tt1/2/3")
+    identifier = [c for c in browse.children if c.can_play][1].identifier
+    assert identifier.startswith("series/tt1/2/3#")
+    assert identifier.count("#") == 1 and identifier.count("/") == 3
+
+    mock_coordinator.client.async_get_streams.reset_mock()
+    item = MediaSourceItem(mock_hass, "stremio", identifier, None)
+    result = await media_source.async_resolve_media(item)
+
+    assert result.url == url
+    assert result.mime_type == "video/x-matroska"
+    mock_coordinator.client.async_get_streams.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_two_accounts_root_browse_and_resolve(media_source, mock_hass):
+    """Each account gets a root folder; prefixed ids use that account's data."""
+    from homeassistant.components.media_source import MediaSourceItem
+
+    coord1, coord2 = MagicMock(), MagicMock()
+    coord1.data = {"library": [{"title": "One", "type": "movie", "imdb_id": "tt1"}]}
+    coord2.data = {"library": [{"title": "Two", "type": "movie", "imdb_id": "tt2"}]}
+    mock_hass.data = {
+        "stremio": {"E1": {"coordinator": coord1}, "E2": {"coordinator": coord2}}
+    }
+    titles = {"E1": "Account 1", "E2": "Account 2"}
+    mock_hass.config_entries.async_get_entry = lambda eid: MagicMock(
+        title=titles[eid]
+    )
+
+    def item(identifier):
+        return MediaSourceItem(mock_hass, "stremio", identifier, None)
+
+    root = await media_source.async_browse_media(item(""))
+    assert [c.title for c in root.children] == ["Account 1", "Account 2"]
+    assert [c.identifier for c in root.children] == ["E1/root", "E2/root"]
+
+    library = await media_source.async_browse_media(item("E2/library"))
+    assert [c.title for c in library.children] == ["Two"]
+    assert library.children[0].identifier == "E2/movie/tt2"
+    assert library.children[0].media_content_id == "media-source://stremio/E2/movie/tt2"
+
+    played = await media_source.async_resolve_media(
+        item("E2/movie/tt2#https%3A%2F%2Fcdn.example%2Fv.mp4")
+    )
+    assert played.url == "https://cdn.example/v.mp4"
+
+    # Legacy index ids fetch streams from the prefixed account's client
+    coord2.client.async_get_streams = AsyncMock(
+        return_value=[{"url": "https://cdn.example/two.mp4"}]
+    )
+    played = await media_source.async_resolve_media(item("E2/movie/tt2#0"))
+    assert played.url == "https://cdn.example/two.mp4"
+    coord1.client.async_get_streams.assert_not_called()

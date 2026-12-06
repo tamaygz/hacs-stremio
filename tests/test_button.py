@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.stremio.apple_tv_handover import HandoverError
 from custom_components.stremio.button import (
     APPLE_TV_HANDOVER_BUTTON,
     BUTTON_TYPES,
@@ -146,7 +148,7 @@ class TestAppleTVHandoverButton:
     async def test_button_press_no_watching(
         self, hass: HomeAssistant, mock_coordinator, mock_config_entry
     ):
-        """Test button press when nothing is being watched."""
+        """Pressing with nothing watched surfaces an error to the user."""
         mock_coordinator.data = {"current_watching": None}
 
         button = StremioAppleTVHandoverButton(
@@ -154,41 +156,56 @@ class TestAppleTVHandoverButton:
         )
         button.hass = hass
 
-        # Should return early without error
-        await button.async_press()
+        with pytest.raises(HomeAssistantError):
+            await button.async_press()
 
     @pytest.mark.asyncio
-    async def test_button_press_with_stream(
+    async def test_button_press_uses_shared_handover(
         self, hass: HomeAssistant, mock_button_coordinator, mock_config_entry
     ):
-        """Test button press gets stream and attempts handover."""
-        from unittest.mock import patch
-
-        mock_client = AsyncMock()
-        mock_client.async_get_streams = AsyncMock(return_value=MOCK_STREAMS)
-
-        mock_button_coordinator.client = mock_client
-
+        """The button delegates to the shared handover implementation."""
         button = StremioAppleTVHandoverButton(
             mock_button_coordinator, mock_config_entry, APPLE_TV_HANDOVER_BUTTON
         )
         button.hass = hass
 
-        # Mock HandoverManager to avoid actual Apple TV discovery
         with patch(
-            "custom_components.stremio.button.HandoverManager"
-        ) as mock_handover_class:
-            mock_handover = AsyncMock()
-            mock_handover.handover = AsyncMock(return_value={"success": True})
-            mock_handover.discover_apple_tv_devices = AsyncMock(
-                return_value={"Living Room Apple TV": "device_123"}
-            )
-            mock_handover_class.return_value = mock_handover
-
+            "custom_components.stremio.button.async_handover", AsyncMock()
+        ) as shared:
             await button.async_press()
 
-            # Should have called async_get_streams
-            mock_client.async_get_streams.assert_called_once()
+        shared.assert_awaited_once_with(
+            hass,
+            mock_button_coordinator,
+            mock_button_coordinator.client,
+            mock_config_entry,
+        )
+
+    @pytest.mark.asyncio
+    async def test_button_press_handover_failure_raises(
+        self, hass: HomeAssistant, mock_button_coordinator, mock_config_entry
+    ):
+        """A failed handover raises HomeAssistantError from the button press."""
+        mock_button_coordinator.client = AsyncMock()
+        mock_button_coordinator.client.async_get_streams = AsyncMock(
+            return_value=MOCK_STREAMS
+        )
+        button = StremioAppleTVHandoverButton(
+            mock_button_coordinator, mock_config_entry, APPLE_TV_HANDOVER_BUTTON
+        )
+        button.hass = hass
+
+        with patch(
+            "custom_components.stremio.playback_helpers.HandoverManager"
+        ) as manager_cls:
+            manager_cls.return_value.discover_apple_tv_devices = AsyncMock(
+                return_value={"Living Room Apple TV": "device_123"}
+            )
+            manager_cls.return_value.handover = AsyncMock(
+                side_effect=HandoverError("device refused")
+            )
+            with pytest.raises(HomeAssistantError, match="device refused"):
+                await button.async_press()
 
 
 class TestButtonPlatformSetup:

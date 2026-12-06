@@ -24,6 +24,8 @@ import aiohttp
 from aiohttp import ClientError, ClientTimeout
 from homeassistant.exceptions import HomeAssistantError
 
+from .url_helpers import redact_url
+
 _LOGGER = logging.getLogger(__name__)
 
 # Stremio API endpoints - based on official stremio-api-client
@@ -78,6 +80,9 @@ class StremioClient:
         self._session: aiohttp.ClientSession | None = session
         self._owns_session: bool = session is None  # Track if we created the session
         self._last_auth_time: float = 0
+        # Stream preferences from the options flow; set by __init__.py.
+        self.addon_order: list[str] | str | None = None
+        self.quality_preference: str = "any"
         _LOGGER.debug(
             "StremioClient initialized (external_session=%s)", session is not None
         )
@@ -311,12 +316,13 @@ class StremioClient:
         self, library_items: list[Any], limit: int
     ) -> list[dict[str, Any]]:
         """Derive the continue watching list from raw library items."""
-        # Filter items with watch progress (timeWatched > 0)
+        # Stremio's rule: a resume point (timeOffset > 0) and not removed, unless temp
         watching = [
             item
             for item in library_items
             if isinstance(item, dict)
-            and ((item.get("state") or {}).get("timeWatched") or 0) > 0
+            and ((item.get("state") or {}).get("timeOffset") or 0) > 0
+            and (not item.get("removed", False) or item.get("temp", False))
         ]
 
         # Sort by most recently watched and limit
@@ -378,8 +384,6 @@ class StremioClient:
         media_type: str = "movie",
         season: int | None = None,
         episode: int | None = None,
-        addon_order: list[str] | None = None,
-        quality_preference: str = "any",
     ) -> list[dict[str, Any]]:
         """Get available streams for content from user's installed addons.
 
@@ -394,8 +398,9 @@ class StremioClient:
             media_type: Type of media ("movie" or "series")
             season: Season number for series
             episode: Episode number for series
-            addon_order: Optional list of addon names/IDs in preferred order
-            quality_preference: Preferred quality ("any", "4k", "1080p", "720p", "480p")
+
+        Addon order and quality preference come from self.addon_order and
+        self.quality_preference.
 
         Returns:
             List of stream dictionaries with keys like:
@@ -439,9 +444,9 @@ class StremioClient:
             )
 
             # Sort addons by user preference if addon_order is provided
-            if addon_order:
+            if self.addon_order:
                 stream_addons = self._sort_addons_by_preference(
-                    stream_addons, addon_order
+                    stream_addons, self.addon_order
                 )
                 _LOGGER.debug(
                     "Sorted addons by user preference: %s",
@@ -458,14 +463,14 @@ class StremioClient:
             )
 
             # Filter streams by quality preference
-            if quality_preference and quality_preference != "any":
+            if self.quality_preference and self.quality_preference != "any":
                 all_streams = self._filter_streams_by_quality(
-                    all_streams, quality_preference
+                    all_streams, self.quality_preference
                 )
                 _LOGGER.debug(
                     "Filtered to %d streams matching quality preference: %s",
                     len(all_streams),
-                    quality_preference,
+                    self.quality_preference,
                 )
 
             _LOGGER.debug(
@@ -857,7 +862,7 @@ class StremioClient:
                 _LOGGER.debug(
                     "Fetching streams from %s (host: %s)",
                     addon_name,
-                    urllib.parse.urlsplit(stream_url).netloc,
+                    redact_url(stream_url),
                 )
 
                 async with session.get(
@@ -1198,12 +1203,13 @@ class StremioClient:
                     watched_time_to_record = duration_value
                 if watched_time_to_record > 0:
                     state["timeWatched"] = watched_time_to_record
-                    state["timeOffset"] = duration_value or watched_time_to_record
                     state["overallTimeWatched"] = max(
                         int(state.get("overallTimeWatched", 0)),
                         watched_time_to_record,
                     )
 
+                # Stremio lists timeOffset > 0 in Continue Watching; its player resets it when finished.
+                state["timeOffset"] = 0
                 # state["watched"] is Stremio's watched-episodes bitfield, not a time: leave it.
                 state["lastWatched"] = now
                 current_times_watched = int(state.get("timesWatched", 0))
@@ -1365,10 +1371,6 @@ class StremioClient:
 
         for item in watching:
             try:
-                # Skip removed items
-                if item.get("removed", False):
-                    continue
-
                 # Extract item data
                 _id = item.get("_id", "")
                 name = item.get("name", "Unknown")

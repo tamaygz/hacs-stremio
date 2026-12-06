@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -19,21 +19,18 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .apple_tv_handover import HandoverError, HandoverManager
 from .const import (
-    CONF_APPLE_TV_CREDENTIALS,
     CONF_APPLE_TV_ENTITY_ID,
-    CONF_APPLE_TV_IDENTIFIER,
     CONF_ENABLE_APPLE_TV_HANDOVER,
-    CONF_HANDOVER_METHOD,
     DEFAULT_ENABLE_APPLE_TV_HANDOVER,
-    DEFAULT_HANDOVER_METHOD,
     DOMAIN,
 )
 from .coordinator import StremioDataUpdateCoordinator
 from .entity_helpers import get_device_info
 from .media_source import StremioMediaSource
+from .playback_helpers import async_handover
 from .stremio_client import StremioClient, StremioConnectionError
+from .url_helpers import redact_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,6 +84,8 @@ class StremioMediaPlayer(
         self._attr_unique_id = f"{entry.entry_id}_media_player"
         self._attr_translation_key = "stremio"
         self._attr_has_entity_name = True
+        # Main feature of the device: take the device name, giving media_player.stremio.
+        self._attr_name = None
         self._attr_device_info = get_device_info(entry)
         # Track previous state to avoid unnecessary updates
         self._previous_state: MediaPlayerState | None = None
@@ -311,8 +310,8 @@ class StremioMediaPlayer(
         media information and triggers a handover to Apple TV if configured.
 
         The media_id format from StremioMediaSource (via async_resolve_media):
-        - media-source://stremio/{type}/{imdb_id}#{stream_index}
-        - media-source://stremio/{type}/{imdb_id}/{season}/{episode}#{stream_index}
+        - media-source://stremio/{type}/{imdb_id}#{quoted_stream_url}
+        - media-source://stremio/{type}/{imdb_id}/{season}/{episode}#{quoted_stream_url}
 
         Direct URL format (from external calls):
         - http(s)://... (direct stream URL)
@@ -322,10 +321,16 @@ class StremioMediaPlayer(
             media_id: The media content identifier or URL
             **kwargs: Additional arguments (e.g., extra for metadata)
         """
+        # media_id may embed a stream URL (direct or after "#"): never log it in full
+        log_id = (
+            redact_url(media_id)
+            if media_id.startswith(("http://", "https://"))
+            else media_id.split("#", 1)[0]
+        )
         _LOGGER.debug(
             "Play media requested - type=%s, id=%s, kwargs=%s",
             media_type,
-            media_id,
+            log_id,
             kwargs,
         )
 
@@ -340,7 +345,7 @@ class StremioMediaPlayer(
             _LOGGER.info(
                 "Apple TV handover not configured. Enable it in integration options "
                 "to play media on Apple TV. media_id=%s",
-                media_id,
+                log_id,
             )
             return
 
@@ -353,14 +358,14 @@ class StremioMediaPlayer(
         if media_id.startswith(("http://", "https://")):
             stream_url = media_id
             _LOGGER.debug(
-                "Direct stream URL provided (host: %s)", urlsplit(stream_url).netloc
+                "Direct stream URL provided (host: %s)", redact_url(stream_url)
             )
             # For direct URLs, we have minimal info
             media_info = {"stream_url": stream_url}
 
         # Case 2: media-source:// URI format from media browser
         elif media_id.startswith("media-source://stremio/"):
-            # Format: media-source://stremio/{type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            # Format: media-source://stremio/{type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
             identifier = media_id.replace("media-source://stremio/", "")
             stream_url, title, media_info = await self._resolve_and_build_media_info(
                 identifier
@@ -387,62 +392,23 @@ class StremioMediaPlayer(
             _LOGGER.warning(
                 "Could not determine stream URL for media_id=%s. "
                 "Ensure streams are available for this media.",
-                media_id,
+                log_id,
             )
             raise HomeAssistantError(
                 f"No stream URL found for media: {media_id}. "
                 "Please try selecting a specific stream from the media browser."
             )
 
-        # Get handover configuration
-        handover_method = options.get(CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD)
-        credentials = options.get(CONF_APPLE_TV_CREDENTIALS)
-        device_identifier = options.get(CONF_APPLE_TV_IDENTIFIER)
-
-        # Use title from media_info if not set from stream resolution
-        display_title = title or media_info.get("title")
-
-        _LOGGER.info(
-            "Starting Apple TV handover: device=%s, method=%s, title=%s, media_id=%s",
-            apple_tv_entity_id,
-            handover_method,
-            display_title,
-            media_info.get("imdb_id"),
-        )
-
-        # Create handover manager and perform handover
-        handover_manager = HandoverManager(
+        await async_handover(
             self.hass,
-            credentials=credentials,
-            device_identifier=device_identifier,
+            self.coordinator,
+            self._client,
+            self._entry,
+            media_id=media_info.get("imdb_id"),
+            stream_url=stream_url,
+            media_info={"title": title, **media_info} if title else media_info,
         )
-
-        try:
-            result = await handover_manager.handover(
-                device_identifier=apple_tv_entity_id,
-                stream_url=stream_url,
-                method=handover_method,
-                title=display_title,
-            )
-
-            _LOGGER.info(
-                "Apple TV handover completed: method=%s, success=%s",
-                result.get("method"),
-                result.get("success"),
-            )
-
-            # Update the current media on the Stremio device coordinator
-            self.coordinator.set_current_media(media_info, stream_url)
-
-            # Request a state update so the UI reflects the new media
-            self.request_state_update()
-
-            # Schedule a refresh after a short delay to allow Stremio's backend to sync
-            self.coordinator.schedule_refresh_after_playback()
-
-        except HandoverError as err:
-            _LOGGER.error("Apple TV handover failed: %s", err)
-            raise HomeAssistantError(f"Apple TV handover failed: {err}") from err
+        self.request_state_update()
 
     async def _resolve_media_source_identifier(
         self, identifier: str
@@ -450,7 +416,7 @@ class StremioMediaPlayer(
         """Resolve a media source identifier to a stream URL.
 
         Args:
-            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
 
         Returns:
             Tuple of (stream_url, title) or (None, None) if not found
@@ -467,22 +433,24 @@ class StremioMediaPlayer(
         stream URL, and enriches the media info with data from the library.
 
         Args:
-            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
 
         Returns:
             Tuple of (stream_url, title, media_info) or (None, None, {}) if not found
         """
         media_info: dict[str, Any] = {}
+        # Multi-account browser ids start with "<entry_id>/"; the picked URL is in the fragment
+        _, identifier = StremioMediaSource(self.hass)._split_entry(identifier)
 
-        # Extract stream index if present
+        # Fragment is the quoted stream URL picked in the browser, or a legacy index
         stream_index: int = 0
+        picked_url: str | None = None
         if "#" in identifier:
-            identifier, stream_index_str = identifier.rsplit("#", 1)
-            try:
-                stream_index = int(stream_index_str)
-            except ValueError:
-                _LOGGER.warning("Invalid stream index: %s, using 0", stream_index_str)
-                stream_index = 0
+            identifier, fragment = identifier.rsplit("#", 1)
+            if fragment.isdigit():
+                stream_index = int(fragment)
+            else:
+                picked_url = unquote(fragment)
 
         # Parse identifier: type/media_id or type/media_id/season/episode
         parts = identifier.split("/")
@@ -583,6 +551,9 @@ class StremioMediaPlayer(
                         )
                         break
 
+        if picked_url is not None:  # empty: the picked stream had no URL
+            return picked_url or None, None, media_info
+
         # Get streams from API
         try:
             streams = await self._client.async_get_streams(
@@ -620,7 +591,7 @@ class StremioMediaPlayer(
 
             _LOGGER.debug(
                 "Resolved stream: host=%s, title=%s, media_info=%s",
-                urlsplit(stream_url).netloc if stream_url else None,
+                redact_url(stream_url),
                 stream_title,
                 {k: v for k, v in media_info.items() if k != "poster"},
             )

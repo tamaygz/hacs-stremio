@@ -322,10 +322,12 @@ class TestGetStreamsIntegration:
     """Integration tests for get_streams with preferences."""
 
     @pytest.mark.asyncio
-    async def test_get_streams_with_addon_order(self):
-        """Test get_streams respects addon order preference."""
+    async def test_get_streams_uses_client_preferences(self):
+        """Regression: preferences set on the client apply with no per-call args."""
         client = StremioClient("test@example.com", "password")
         client._auth_key = "test_key"
+        client.addon_order = ["Addon2", "Addon1"]
+        client.quality_preference = "1080p"
 
         mock_addons = [
             {
@@ -349,28 +351,29 @@ class TestGetStreamsIntegration:
         ]
 
         mock_streams = [
-            {"name": "Stream1", "url": "http://test.com/1.mp4", "addon": "Addon1"},
+            {"name": "720p", "title": "720p WEB", "url": "http://test.com/720.mp4"},
+            {"name": "1080p", "title": "1080p BluRay", "url": "http://test.com/1.mp4"},
         ]
 
         with patch.object(
             client, "async_get_addon_collection", return_value=mock_addons
         ), patch.object(
             client, "_fetch_streams_from_addons", return_value=mock_streams
-        ):
+        ) as mock_fetch:
             result = await client.async_get_streams(
-                media_id="tt1234567",
-                media_type="movie",
-                addon_order=["Addon2", "Addon1"],
-                quality_preference="any",
+                media_id="tt1234567", media_type="movie"
             )
 
-            assert len(result) == 1
+        queried = [a["name"] for a in mock_fetch.call_args.args[0]]
+        assert queried == ["Addon2", "Addon1"]
+        assert result[0]["title"] == "1080p BluRay"
 
     @pytest.mark.asyncio
     async def test_get_streams_with_quality_preference(self):
         """Test get_streams applies quality preference."""
         client = StremioClient("test@example.com", "password")
         client._auth_key = "test_key"
+        client.quality_preference = "1080p"
 
         mock_addons = [
             {
@@ -401,7 +404,6 @@ class TestGetStreamsIntegration:
             result = await client.async_get_streams(
                 media_id="tt1234567",
                 media_type="movie",
-                quality_preference="1080p",
             )
 
             # 1080p should be first
@@ -426,6 +428,7 @@ class TestContinueWatchingSort:
                 "type": "series",
                 "state": {
                     "timeWatched": 100000,
+                    "timeOffset": 100000,
                     "lastWatched": "2024-01-01T00:00:00.000Z",
                     "watched": "tt0903747:1:5:5:eJyrVkrLzEktUrJS",
                 },
@@ -434,7 +437,7 @@ class TestContinueWatchingSort:
                 "_id": "tt0000001",
                 "name": "No Timestamp",
                 "type": "movie",
-                "state": {"timeWatched": 50000},
+                "state": {"timeWatched": 50000, "timeOffset": 50000},
             },
             {
                 "_id": "tt0000002",
@@ -442,6 +445,7 @@ class TestContinueWatchingSort:
                 "type": "movie",
                 "state": {
                     "timeWatched": 10000,
+                    "timeOffset": 10000,
                     "lastWatched": "2024-06-01T00:00:00.000Z",
                 },
             },
@@ -463,6 +467,25 @@ class TestContinueWatchingSort:
         ]
         assert result[1]["watched_at"] == "2024-01-01T00:00:00.000Z"
         assert result[2]["watched_at"] is None
+
+    def test_membership_follows_stremio_rule(self):
+        """In iff timeOffset > 0 and (not removed or temp)."""
+        client = StremioClient("test@example.com", "password")
+        raw_items = [
+            {
+                "_id": "tt0000001",
+                "state": {"timeOffset": 0, "timeWatched": 5000, "flaggedWatched": 1},
+            },
+            {
+                "_id": "tt0000002",
+                "removed": True,
+                "temp": True,
+                "state": {"timeOffset": 5000},
+            },
+            {"_id": "tt0000003", "removed": True, "state": {"timeOffset": 5000}},
+        ]
+        result = client._continue_watching_from(raw_items, 10)
+        assert [item["imdb_id"] for item in result] == ["tt0000002"]
 
 
 class TestMillisecondConversion:
@@ -565,6 +588,14 @@ class TestPlaybackStateWrites:
             episode=3,
         )
         assert state["watched"] == bitfield
+        assert state["flaggedWatched"] == 1
+
+    @pytest.mark.asyncio
+    async def test_mark_watched_clears_resume_position(self):
+        state = await self._write(
+            "async_mark_watched", {"timeOffset": 2400000}, duration=2700
+        )
+        assert state["timeOffset"] == 0
         assert state["flaggedWatched"] == 1
 
 

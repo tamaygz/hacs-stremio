@@ -14,20 +14,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .apple_tv_handover import HandoverError, HandoverManager
-from .const import (
-    CONF_APPLE_TV_CREDENTIALS,
-    CONF_APPLE_TV_DEVICE,
-    CONF_APPLE_TV_ENTITY_ID,
-    CONF_APPLE_TV_IDENTIFIER,
-    CONF_ENABLE_APPLE_TV_HANDOVER,
-    CONF_HANDOVER_METHOD,
-    DEFAULT_HANDOVER_METHOD,
-    DOMAIN,
-)
+from .const import CONF_ENABLE_APPLE_TV_HANDOVER, DOMAIN
 from .coordinator import StremioDataUpdateCoordinator
 from .entity_helpers import get_device_info
-from .playback_helpers import async_update_playback_state_after_handover
+from .playback_helpers import async_handover
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -203,131 +193,10 @@ class StremioAppleTVHandoverButton(
         return {}
 
     async def async_press(self) -> None:
-        """Handle the button press - handover current content to Apple TV.
-
-        Discovers Apple TV devices and sends the current watching stream.
-        """
-        if not self.coordinator.data:
-            _LOGGER.warning("No coordinator data available for handover")
-            return
-
-        current = self.coordinator.data.get("current_watching")
-        if not current:
-            _LOGGER.warning("Nothing currently watching to handover")
-            return
-
-        media_id = current.get("imdb_id")
-        media_type = current.get("type", "movie")
-        season = current.get("season")
-        episode = current.get("episode")
-        title = current.get("title")
-
-        _LOGGER.info("Handover to Apple TV requested for: %s (%s)", title, media_id)
-
-        # Get stream URL
-        client = self.coordinator.client
-        try:
-            streams = await client.async_get_streams(
-                media_id=media_id,
-                media_type=media_type,
-                season=season,
-                episode=episode,
-            )
-        except Exception as err:
-            _LOGGER.error("Failed to get streams for handover: %s", err)
-            return
-
-        if not streams:
-            _LOGGER.warning("No streams available for handover")
-            return
-
-        stream_url = streams[0].get("url") or streams[0].get("externalUrl")
-        if not stream_url:
-            _LOGGER.warning("No playable stream URL found for handover")
-            return
-
-        # Use HandoverManager to discover and handover
-        # Pass credentials from config entry options for AirPlay authentication
-        credentials = self._entry.options.get(CONF_APPLE_TV_CREDENTIALS)
-        device_identifier = self._entry.options.get(CONF_APPLE_TV_IDENTIFIER)
-
-        handover_manager = HandoverManager(
+        """Hand the currently watched item over to the configured Apple TV."""
+        await async_handover(
             self.hass,
-            credentials=credentials,
-            device_identifier=device_identifier,
+            self.coordinator,
+            self.coordinator.client,
+            self._entry,
         )
-
-        # Get configuration
-        configured_device = self._entry.options.get(CONF_APPLE_TV_DEVICE, "")
-        configured_entity = self._entry.options.get(CONF_APPLE_TV_ENTITY_ID, "")
-        handover_method = self._entry.options.get(
-            CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
-        )
-
-        try:
-            # Determine device identifier based on method and configuration
-            device_id: str | None = None
-
-            if handover_method in ("vlc", "direct") and configured_entity:
-                # For VLC/Direct method, prefer the configured entity_id
-                device_id = configured_entity
-                _LOGGER.info(
-                    "Using configured entity_id for %s handover: %s",
-                    handover_method,
-                    device_id,
-                )
-            elif configured_device:
-                # Use configured device name
-                device_id = configured_device
-                _LOGGER.info("Using configured Apple TV device: %s", device_id)
-            else:
-                # No configuration - discover and find an actual Apple TV
-                devices = await handover_manager.discover_apple_tv_devices(timeout=5)
-                if not devices:
-                    _LOGGER.warning("No Apple TV devices discovered")
-                    return
-
-                # Try to find an actual Apple TV (not HomePod, MacBook, etc.)
-                apple_tv_keywords = ["apple tv", "tv", "appletv"]
-                for name in devices.keys():
-                    name_lower = name.lower()
-                    if any(kw in name_lower for kw in apple_tv_keywords):
-                        device_id = name
-                        _LOGGER.info(
-                            "Auto-selected Apple TV device: %s (matched TV keyword)",
-                            device_id,
-                        )
-                        break
-
-                # If no TV found, use the first device but warn
-                if not device_id:
-                    device_id = list(devices.keys())[0]
-                    _LOGGER.warning(
-                        "No Apple TV found in discovered devices, using first device: %s. "
-                        "Consider configuring the target device in integration options.",
-                        device_id,
-                    )
-
-            _LOGGER.info("Handing over to Apple TV: %s", device_id)
-
-            result = await handover_manager.handover(
-                device_identifier=device_id,
-                stream_url=stream_url,
-                method=handover_method,
-                title=title,
-            )
-            _LOGGER.info("Handover result: %s", result)
-            await async_update_playback_state_after_handover(
-                client=self.coordinator.client,
-                media_id=media_id,
-                media_type=media_type,
-                season=season,
-                episode=episode,
-                progress=current.get("progress"),
-                duration=current.get("duration"),
-            )
-
-        except HandoverError as err:
-            _LOGGER.error("Handover failed: %s", err)
-        except Exception as err:
-            _LOGGER.exception("Unexpected error during handover: %s", err)

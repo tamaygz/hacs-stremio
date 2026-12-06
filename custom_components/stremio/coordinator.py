@@ -6,7 +6,6 @@ import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -18,8 +17,10 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_APPLE_TV_ENTITY_ID,
     CONF_PLAYER_SCAN_INTERVAL,
     CONF_POLLING_GATE_ENTITIES,
     DEFAULT_CONTINUE_WATCHING_LIMIT,
@@ -34,6 +35,7 @@ from .const import (
     POLLING_GATE_IDLE_INTERVAL,
 )
 from .stremio_client import StremioAuthError, StremioClient, StremioConnectionError
+from .url_helpers import redact_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +43,9 @@ _LOGGER = logging.getLogger(__name__)
 MAX_RETRIES = 3
 BASE_RETRY_DELAY = 1.0  # seconds
 MAX_RETRY_DELAY = 10.0  # seconds
+
+# shortcut: Stremio updates lastWatched while playing; 10 min idle = stopped. Revisit if Stremio's sync interval is longer.
+CURRENTLY_WATCHING_WINDOW = timedelta(minutes=10)
 
 
 class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -65,6 +70,9 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self.client = client
         self._previous_watching: dict[str, Any] | None = None
+        self._last_resume_key: tuple[Any, Any, Any] | None = None
+        # Title handed over to the Apple TV; Stremio stops seeing it play
+        self._handover_media_id: str | None = None
         self._previous_library_count: int = 0
         self._previous_series_episodes: dict[str, tuple[int, int]] = (
             {}
@@ -74,6 +82,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._is_polling_gated: bool = False
         self._current_stream_url: str | None = None  # Track current stream URL
         self._delayed_refresh_task: asyncio.Task | None = None  # Track pending refresh task
+        self._series_metadata: dict[str, dict[str, Any]] = {}  # imdb_id -> Cinemeta meta
 
         # Get scan interval from options or use default
         self._configured_scan_interval = entry.options.get(
@@ -306,7 +315,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._current_stream_url = stream_url
         _LOGGER.debug(
             "Current stream host set to: %s",
-            urlsplit(stream_url).netloc if stream_url else None,
+            redact_url(stream_url),
         )
 
         # Update the data if we have current_watching
@@ -365,6 +374,21 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         task_ref_holder.append(task)
         self._delayed_refresh_task = task
 
+    def _handover_still_playing(self, item: dict[str, Any]) -> bool:
+        """Return True while the handed-over title plays on the Apple TV.
+
+        After a handover Stremio no longer updates lastWatched, so the
+        10-minute window alone would end "playing" mid-film.
+        """
+        entity_id = self.config_entry.options.get(CONF_APPLE_TV_ENTITY_ID)
+        if not entity_id or item.get("imdb_id") != self._handover_media_id:
+            return False
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state in ("playing", "paused", "buffering"):
+            return True
+        self._handover_media_id = None  # Apple TV moved on: stop following it
+        return False
+
     def set_current_media(
         self,
         media_info: dict[str, Any] | None,
@@ -385,6 +409,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if media_info is None:
             _LOGGER.debug("Clearing current media")
+            self._handover_media_id = None
             if self.data:
                 self.data["current_watching"] = None
                 self.async_set_updated_data(self.data)
@@ -415,6 +440,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             current_watching.get("season"),
             current_watching.get("episode"),
         )
+        self._handover_media_id = current_watching["imdb_id"]
 
         # Update coordinator data
         if self.data is None:
@@ -478,87 +504,47 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raise last_error  # type: ignore[misc]
 
     async def _enrich_with_episode_titles(self, data: dict[str, Any]) -> None:
-        """Enrich current_watching and last_watched with episode titles for series.
+        """Add episode titles from Cinemeta to the current, resume and last series items.
 
-        Fetches metadata from Cinemeta to get episode titles for TV shows.
-        This is only done for the current and last watched items, not the full list.
+        Metadata is cached per imdb_id across polls; only ids still in use are kept.
 
         Args:
             data: The coordinator data dictionary to enrich
         """
-        items_to_enrich = []
-        current = data.get("current_watching")
-        last = data.get("last_watched")
-
-        # Collect series items that need episode title enrichment
-        if isinstance(current, dict):
-            if (
-                current.get("type") == "series"
-                and current.get("season") is not None
-                and current.get("episode") is not None
-                and not current.get("episode_title")
-            ):
-                items_to_enrich.append(("current_watching", current))
-
-        if isinstance(last, dict):
-            if (
-                last.get("type") == "series"
-                and last.get("season") is not None
-                and last.get("episode") is not None
-                and not last.get("episode_title")
-            ):
-                # Don't fetch again if it's the same as current_watching
-                current_item = current if isinstance(current, dict) else {}
-                if (
-                    last.get("imdb_id") != current_item.get("imdb_id")
-                    or last.get("season") != current_item.get("season")
-                    or last.get("episode") != current_item.get("episode")
-                ):
-                    items_to_enrich.append(("last_watched", last))
-                else:
-                    # Copy episode title from current if same episode
-                    if current_item.get("episode_title"):
-                        last["episode_title"] = current_item["episode_title"]
-
-        # Fetch metadata for unique series
-        fetched_metadata: dict[str, dict[str, Any] | None] = {}
-
-        for key, item in items_to_enrich:
-            imdb_id = item.get("imdb_id")
-            if not imdb_id:
+        # shortcut: a cached series never refreshes while it stays current/last,
+        # so a newly released episode shows no title until the series drops out.
+        needed: set[str] = set()
+        for key in ("current_watching", "resume_item", "last_watched"):
+            item = data.get(key)
+            if not isinstance(item, dict) or item.get("type") != "series":
                 continue
+            imdb_id = item.get("imdb_id")
+            if not imdb_id or item.get("season") is None or item.get("episode") is None:
+                continue
+            needed.add(imdb_id)
 
-            # Fetch metadata if not already fetched
-            if imdb_id not in fetched_metadata:
+            if imdb_id not in self._series_metadata:
                 try:
                     metadata = await self.client.async_get_series_metadata(imdb_id)
-                    fetched_metadata[imdb_id] = metadata
                 except Exception as err:
                     _LOGGER.debug("Failed to fetch metadata for %s: %s", imdb_id, err)
-                    fetched_metadata[imdb_id] = None
+                    metadata = None
+                if not metadata:
+                    continue  # not cached: retried next poll
+                self._series_metadata[imdb_id] = metadata
 
-            metadata = fetched_metadata.get(imdb_id)
-            if not metadata:
-                continue
-
-            # Find the episode title
-            season_num = item.get("season")
-            episode_num = item.get("episode")
-
-            for season_data in metadata.get("seasons", []):
-                if season_data.get("number") == season_num:
+            for season_data in self._series_metadata[imdb_id].get("seasons", []):
+                if season_data.get("number") == item["season"]:
                     for ep_data in season_data.get("episodes", []):
-                        if ep_data.get("number") == episode_num:
-                            episode_title = ep_data.get("title")
-                            if episode_title:
-                                data[key]["episode_title"] = episode_title
-                                _LOGGER.debug(
-                                    "Enriched %s with episode title: %s",
-                                    key,
-                                    episode_title,
-                                )
+                        if ep_data.get("number") == item["episode"]:
+                            if ep_data.get("title"):
+                                item["episode_title"] = ep_data["title"]
                             break
                     break
+
+        self._series_metadata = {
+            k: v for k, v in self._series_metadata.items() if k in needed
+        }
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from Stremio API.
@@ -620,22 +606,36 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reverse=True,
                 )
 
-                # Current watching is the most recently watched with progress < 100%
-                for item in sorted_watching:
+                def _with_progress(item: dict[str, Any]) -> tuple[dict[str, Any], float]:
                     progress = item.get("progress", 0)
-                    duration = item.get("duration", 1)
-                    progress_percent = (
-                        (progress / duration * 100) if duration > 0 else 0
-                    )
+                    duration = item.get("duration", 0)
+                    percent = (progress / duration * 100) if duration > 0 else 0
+                    return {
+                        **item,
+                        "progress_percent": round(percent, 1),
+                        "time_offset": progress,
+                        "stream_url": self._current_stream_url,
+                    }, percent
 
-                    if 0 < progress_percent < 95:  # Not finished
-                        data["current_watching"] = {
-                            **item,
-                            "progress_percent": round(progress_percent, 1),
-                            "time_offset": progress,
-                            "stream_url": self._current_stream_url,
-                        }
+                # The most recently watched unfinished item can be resumed.
+                for item in sorted_watching:
+                    resumable, percent = _with_progress(item)
+                    if 0 < percent < 95:
+                        data["resume_item"] = resumable
                         break
+
+                # The most recent item is current if Stremio saw it recently and
+                # it isn't finished. A title that was just started or handed over
+                # has no progress yet (or no known duration), so 0% still counts.
+                newest, percent = _with_progress(sorted_watching[0])
+                watched_at = dt_util.parse_datetime(newest.get("watched_at") or "")
+                recent = bool(
+                    watched_at
+                    and dt_util.utcnow() - dt_util.as_utc(watched_at)
+                    <= CURRENTLY_WATCHING_WINDOW
+                )
+                if percent < 95 and (recent or self._handover_still_playing(newest)):
+                    data["current_watching"] = newest
 
                 # Last watched is the most recent item
                 if sorted_watching:
@@ -782,9 +782,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Check for series where the user moved on to a later episode
         self._check_for_new_episodes(continue_watching)
 
-        # Fire resume_available event if there's resumable content
-        # This event is fired on every update when there's resumable content
-        # Automations can filter based on their own conditions (e.g., Apple TV turning on)
+        # Fire resume_available when the resumable title/episode changes
         self._fire_resume_available_event(data)
 
         # Update previous state
@@ -864,11 +862,11 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     def _fire_resume_available_event(self, data: dict[str, Any]) -> None:
-        """Fire event when resumable content is available.
+        """Fire event when the resumable item changes.
 
-        This event provides information needed for "resume on device power-on"
-        automations. It fires whenever there's content that can be resumed,
-        allowing automations to react when combined with device state triggers.
+        Fires once when a title (or series episode) becomes resumable, not on
+        every poll. Progress changes on the same item do not fire again; once
+        nothing is resumable, the same item fires again when it comes back.
 
         Args:
             data: Current coordinator data
@@ -876,16 +874,23 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last_watched = data.get("last_watched")
         current_watching = data.get("current_watching")
 
-        # Use current_watching if available (most recent), otherwise last_watched
-        resume_item = current_watching or last_watched
+        # Prefer the most recent unfinished item, however old, then last_watched
+        resume_item = data.get("resume_item") or current_watching or last_watched
 
-        if not resume_item:
+        # Only resumable if there's actual progress (between 1% and 95%)
+        if not resume_item or not (1 < resume_item.get("progress_percent", 0) < 95):
+            self._last_resume_key = None
             return
+        progress_percent = resume_item["progress_percent"]
 
-        # Only fire if there's actual progress to resume (between 1% and 95%)
-        progress_percent = resume_item.get("progress_percent", 0)
-        if not (1 < progress_percent < 95):
+        key = (
+            resume_item.get("imdb_id"),
+            resume_item.get("season"),
+            resume_item.get("episode"),
+        )
+        if key == self._last_resume_key:
             return
+        self._last_resume_key = key
 
         # Build event data
         event_data = {
