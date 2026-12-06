@@ -407,12 +407,6 @@ class StremioEpisodePicker extends LitElement {
       return true;
     }
 
-    // Check explicit watched_episodes list (if provided by parent)
-    const watched = this.mediaItem?.watched_episodes || [];
-    if (watched.some(w => w.season === season && w.episode === episode)) {
-      return true;
-    }
-
     // Infer watched status from last-watched position:
     // episodes earlier in the series are considered watched
     const lastSeason = this.mediaItem?.lastWatchedSeason;

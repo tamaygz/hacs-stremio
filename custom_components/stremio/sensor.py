@@ -119,8 +119,6 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
                     ),
                     "season": item.get("season"),
                     "episode": item.get("episode"),
-                    "last_season": item.get("season"),
-                    "last_episode": item.get("episode"),
                     "flagged_watched": item.get("flagged_watched", 0),
                 }
                 for item in data.get("library", [])

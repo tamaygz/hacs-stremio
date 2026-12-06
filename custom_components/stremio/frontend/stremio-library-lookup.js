@@ -53,10 +53,8 @@ export function enrichWithLibraryData(card, item, mediaId) {
     progress_percent: libraryItem.progress_percent || 0,
     progress: libraryItem.progress || 0,
     duration: libraryItem.duration || 0,
-    season: libraryItem.season || libraryItem.last_season,
-    episode: libraryItem.episode || libraryItem.last_episode,
-    last_season: libraryItem.last_season || libraryItem.season,
-    last_episode: libraryItem.last_episode || libraryItem.episode,
+    season: libraryItem.season,
+    episode: libraryItem.episode,
     flagged_watched: libraryItem.flagged_watched || 0,
     in_library: true,
   };

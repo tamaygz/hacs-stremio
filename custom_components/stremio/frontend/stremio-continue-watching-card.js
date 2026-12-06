@@ -755,7 +755,6 @@ class StremioContinueWatchingCard extends LitElement {
           lastWatchedProgressPercent: item.progress_percent || 0,
           flagged_watched: item.flagged_watched || 0,
           total_seasons: item.total_seasons,
-          watched_episodes: item.watched_episodes || [],
         },
         (selection) => {
           onEpisodeSelected(selection.season, selection.episode);

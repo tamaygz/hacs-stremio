@@ -736,11 +736,10 @@ class StremioRecommendationsCard extends LitElement {
           type: item.type,
           poster: item.poster,
           imdb_id: mediaId,
-          lastWatchedSeason: enrichedItem.last_season || enrichedItem.season,
-          lastWatchedEpisode: enrichedItem.last_episode || enrichedItem.episode,
+          lastWatchedSeason: enrichedItem.season,
+          lastWatchedEpisode: enrichedItem.episode,
           lastWatchedProgressPercent: enrichedItem.progress_percent || 0,
           flagged_watched: enrichedItem.flagged_watched ?? item.flagged_watched ?? 0,
-          watched_episodes: enrichedItem.watched_episodes || [],
         },
         (selection) => {
           this._fetchStreams(item, selection.season, selection.episode);

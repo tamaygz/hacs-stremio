@@ -793,12 +793,11 @@ class StremioLibraryCard extends LitElement {
           poster: item.poster,
           imdb_id: item.imdb_id || item.id,
           // Pass watch progress info for highlighting
-          lastWatchedSeason: item.last_season || item.season,
-          lastWatchedEpisode: item.last_episode || item.episode,
+          lastWatchedSeason: item.season,
+          lastWatchedEpisode: item.episode,
           lastWatchedProgressPercent: item.progress_percent || 0,
           flagged_watched: item.flagged_watched || 0,
           total_seasons: item.total_seasons,
-          watched_episodes: item.watched_episodes || [],
         },
         (selection) => {
           onEpisodeSelected(selection.season, selection.episode);
@@ -816,8 +815,8 @@ class StremioLibraryCard extends LitElement {
         title: item.title || item.name,
         type: item.type,
         imdb_id: item.imdb_id || item.id,
-        lastWatchedSeason: item.last_season || item.season,
-        lastWatchedEpisode: item.last_episode || item.episode,
+        lastWatchedSeason: item.season,
+        lastWatchedEpisode: item.episode,
         lastWatchedProgressPercent: item.progress_percent || 0,
         flagged_watched: item.flagged_watched || 0,
         total_seasons: item.total_seasons,
@@ -1092,8 +1091,8 @@ class StremioLibraryCard extends LitElement {
 
     // Only show progress if displaying the episode that the progress data belongs to
     const isShowingTrackedEpisode = !hasSelectedEpisode || (
-      item.selectedSeason === (item.last_season || item.season) &&
-      item.selectedEpisode === (item.last_episode || item.episode)
+      item.selectedSeason === item.season &&
+      item.selectedEpisode === item.episode
     );
     const progress = isShowingTrackedEpisode ? (item.progress_percent || 0) : 0;
     const isWatched = progress >= 98 || (item.flagged_watched === 1 && item.type !== 'series');

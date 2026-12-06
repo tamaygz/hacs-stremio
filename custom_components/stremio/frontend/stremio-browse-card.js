@@ -990,11 +990,10 @@ class StremioBrowseCard extends LitElement {
           type: 'series',
           poster: item.thumbnail,
           imdb_id: mediaId,
-          lastWatchedSeason: enrichedItem.last_season || enrichedItem.season,
-          lastWatchedEpisode: enrichedItem.last_episode || enrichedItem.episode,
+          lastWatchedSeason: enrichedItem.season,
+          lastWatchedEpisode: enrichedItem.episode,
           lastWatchedProgressPercent: enrichedItem.progress_percent || 0,
           flagged_watched: enrichedItem.flagged_watched || 0,
-          watched_episodes: enrichedItem.watched_episodes || [],
         },
         (selection) => {
           onEpisodeSelected(selection.season, selection.episode);
@@ -1012,11 +1011,10 @@ class StremioBrowseCard extends LitElement {
         title: item.title,
         type: 'series',
         imdb_id: mediaId,
-        lastWatchedSeason: enrichedItem.last_season || enrichedItem.season,
-        lastWatchedEpisode: enrichedItem.last_episode || enrichedItem.episode,
+        lastWatchedSeason: enrichedItem.season,
+        lastWatchedEpisode: enrichedItem.episode,
         lastWatchedProgressPercent: enrichedItem.progress_percent || 0,
         flagged_watched: enrichedItem.flagged_watched || 0,
-        watched_episodes: enrichedItem.watched_episodes || [],
       };
       picker.open = true;
       
