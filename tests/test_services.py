@@ -304,7 +304,7 @@ class TestHandoverService:
         await async_setup_services(mock_service_hass)
 
         with patch(
-            "custom_components.stremio.services.HandoverManager"
+            "custom_components.stremio.playback_helpers.HandoverManager"
         ) as mock_handover:
             mock_manager = MagicMock()
             mock_manager.handover = AsyncMock(return_value={"success": True})
@@ -336,7 +336,7 @@ class TestHandoverService:
         await async_setup_services(mock_service_hass)
 
         with patch(
-            "custom_components.stremio.services.HandoverManager"
+            "custom_components.stremio.playback_helpers.HandoverManager"
         ) as mock_handover:
             mock_manager = MagicMock()
             mock_manager.handover = AsyncMock(return_value={"success": True})
@@ -363,7 +363,7 @@ class TestHandoverService:
         client = mock_service_hass.data[DOMAIN]["test_entry"]["client"]
 
         with patch(
-            "custom_components.stremio.services.HandoverManager"
+            "custom_components.stremio.playback_helpers.HandoverManager"
         ) as mock_handover:
             mock_manager = MagicMock()
             mock_manager.handover = AsyncMock(return_value={"success": True})
