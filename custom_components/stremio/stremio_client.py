@@ -80,6 +80,9 @@ class StremioClient:
         self._session: aiohttp.ClientSession | None = session
         self._owns_session: bool = session is None  # Track if we created the session
         self._last_auth_time: float = 0
+        # Stream preferences from the options flow; set by __init__.py.
+        self.addon_order: list[str] | str | None = None
+        self.quality_preference: str = "any"
         _LOGGER.debug(
             "StremioClient initialized (external_session=%s)", session is not None
         )
@@ -381,8 +384,6 @@ class StremioClient:
         media_type: str = "movie",
         season: int | None = None,
         episode: int | None = None,
-        addon_order: list[str] | None = None,
-        quality_preference: str = "any",
     ) -> list[dict[str, Any]]:
         """Get available streams for content from user's installed addons.
 
@@ -397,8 +398,9 @@ class StremioClient:
             media_type: Type of media ("movie" or "series")
             season: Season number for series
             episode: Episode number for series
-            addon_order: Optional list of addon names/IDs in preferred order
-            quality_preference: Preferred quality ("any", "4k", "1080p", "720p", "480p")
+
+        Addon order and quality preference come from self.addon_order and
+        self.quality_preference.
 
         Returns:
             List of stream dictionaries with keys like:
@@ -442,9 +444,9 @@ class StremioClient:
             )
 
             # Sort addons by user preference if addon_order is provided
-            if addon_order:
+            if self.addon_order:
                 stream_addons = self._sort_addons_by_preference(
-                    stream_addons, addon_order
+                    stream_addons, self.addon_order
                 )
                 _LOGGER.debug(
                     "Sorted addons by user preference: %s",
@@ -461,14 +463,14 @@ class StremioClient:
             )
 
             # Filter streams by quality preference
-            if quality_preference and quality_preference != "any":
+            if self.quality_preference and self.quality_preference != "any":
                 all_streams = self._filter_streams_by_quality(
-                    all_streams, quality_preference
+                    all_streams, self.quality_preference
                 )
                 _LOGGER.debug(
                     "Filtered to %d streams matching quality preference: %s",
                     len(all_streams),
-                    quality_preference,
+                    self.quality_preference,
                 )
 
             _LOGGER.debug(

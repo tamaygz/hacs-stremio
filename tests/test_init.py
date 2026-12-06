@@ -54,6 +54,10 @@ async def test_async_setup_entry_success(hass: HomeAssistant, mock_config_entry)
         # Verify platforms were forwarded
         mock_forward.assert_called_once()
 
+        # Stream preferences from options reach the client
+        assert mock_client.addon_order == ""
+        assert mock_client.quality_preference == "any"
+
 
 @pytest.mark.asyncio
 async def test_async_setup_entry_auth_failure(hass: HomeAssistant, mock_config_entry):
@@ -144,11 +148,18 @@ async def test_async_unload_entry(
 
 @pytest.mark.asyncio
 async def test_async_reload_entry(hass: HomeAssistant, mock_config_entry):
-    """Test an options update is applied to the coordinator without a reload."""
+    """Test an options update is applied to coordinator and client without a reload."""
     from custom_components.stremio import async_reload_entry
 
     coordinator = MagicMock()
-    hass.data[DOMAIN] = {mock_config_entry.entry_id: {"coordinator": coordinator}}
+    client = MagicMock()
+    hass.data[DOMAIN] = {
+        mock_config_entry.entry_id: {"coordinator": coordinator, "client": client}
+    }
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={"addon_stream_order": ["Torrentio"], "stream_quality_preference": "4k"},
+    )
 
     with patch.object(
         hass.config_entries, "async_reload", new_callable=AsyncMock
@@ -157,3 +168,5 @@ async def test_async_reload_entry(hass: HomeAssistant, mock_config_entry):
 
         coordinator.update_options.assert_called_once_with(mock_config_entry)
         mock_reload.assert_not_called()
+        assert client.addon_order == ["Torrentio"]
+        assert client.quality_preference == "4k"

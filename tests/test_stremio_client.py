@@ -322,10 +322,12 @@ class TestGetStreamsIntegration:
     """Integration tests for get_streams with preferences."""
 
     @pytest.mark.asyncio
-    async def test_get_streams_with_addon_order(self):
-        """Test get_streams respects addon order preference."""
+    async def test_get_streams_uses_client_preferences(self):
+        """Regression: preferences set on the client apply with no per-call args."""
         client = StremioClient("test@example.com", "password")
         client._auth_key = "test_key"
+        client.addon_order = ["Addon2", "Addon1"]
+        client.quality_preference = "1080p"
 
         mock_addons = [
             {
@@ -349,28 +351,29 @@ class TestGetStreamsIntegration:
         ]
 
         mock_streams = [
-            {"name": "Stream1", "url": "http://test.com/1.mp4", "addon": "Addon1"},
+            {"name": "720p", "title": "720p WEB", "url": "http://test.com/720.mp4"},
+            {"name": "1080p", "title": "1080p BluRay", "url": "http://test.com/1.mp4"},
         ]
 
         with patch.object(
             client, "async_get_addon_collection", return_value=mock_addons
         ), patch.object(
             client, "_fetch_streams_from_addons", return_value=mock_streams
-        ):
+        ) as mock_fetch:
             result = await client.async_get_streams(
-                media_id="tt1234567",
-                media_type="movie",
-                addon_order=["Addon2", "Addon1"],
-                quality_preference="any",
+                media_id="tt1234567", media_type="movie"
             )
 
-            assert len(result) == 1
+        queried = [a["name"] for a in mock_fetch.call_args.args[0]]
+        assert queried == ["Addon2", "Addon1"]
+        assert result[0]["title"] == "1080p BluRay"
 
     @pytest.mark.asyncio
     async def test_get_streams_with_quality_preference(self):
         """Test get_streams applies quality preference."""
         client = StremioClient("test@example.com", "password")
         client._auth_key = "test_key"
+        client.quality_preference = "1080p"
 
         mock_addons = [
             {
@@ -401,7 +404,6 @@ class TestGetStreamsIntegration:
             result = await client.async_get_streams(
                 media_id="tt1234567",
                 media_type="movie",
-                quality_preference="1080p",
             )
 
             # 1080p should be first

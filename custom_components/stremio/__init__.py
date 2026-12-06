@@ -20,7 +20,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import (
+    CONF_ADDON_STREAM_ORDER,
+    CONF_STREAM_QUALITY_PREFERENCE,
+    DEFAULT_STREAM_QUALITY_PREFERENCE,
+    DOMAIN,
+)
 from .coordinator import StremioDataUpdateCoordinator
 from .frontend import JSModuleRegistration
 from .services import async_setup_services, async_unload_services
@@ -48,6 +53,14 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     module_register = JSModuleRegistration(hass)
     await module_register.async_register()
     _LOGGER.info("Stremio frontend resources registered")
+
+
+def _apply_stream_options(client: StremioClient, entry: ConfigEntry) -> None:
+    """Copy the options-flow stream preferences onto the client."""
+    client.addon_order = entry.options.get(CONF_ADDON_STREAM_ORDER)
+    client.quality_preference = entry.options.get(
+        CONF_STREAM_QUALITY_PREFERENCE, DEFAULT_STREAM_QUALITY_PREFERENCE
+    )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -101,6 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Initialize Stremio client with shared session
     client = StremioClient(email=email, password=password, session=session)
+    _apply_stream_options(client, entry)
 
     try:
         # Test authentication
@@ -197,4 +211,5 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if data:
         data["coordinator"].update_options(entry)
+        _apply_stream_options(data["client"], entry)
         _LOGGER.debug("Coordinator options updated successfully")
