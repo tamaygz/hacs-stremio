@@ -258,6 +258,8 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
     """Representation of a Stremio sensor."""
 
     entity_description: StremioSensorEntityDescription
+    # Full library lists exceed the recorder's 16 KB attribute limit; cards read them live.
+    _unrecorded_attributes = frozenset({"items"})
 
     def __init__(
         self,
