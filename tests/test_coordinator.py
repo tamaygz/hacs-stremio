@@ -16,6 +16,7 @@ from custom_components.stremio.const import (
 from custom_components.stremio.coordinator import StremioDataUpdateCoordinator
 from custom_components.stremio.stremio_client import (
     StremioAuthError,
+    StremioClient,
     StremioConnectionError,
 )
 
@@ -292,6 +293,107 @@ async def test_coordinator_filters_malformed_library_and_continue_watching_items
     assert len(data["continue_watching"]) == 1
     assert data["current_watching"] is not None
     assert data["current_watching"]["episode_title"] == "Pilot"
+
+
+# Raw datastoreGet items shaped like Stremio's real response (times in ms,
+# lastWatched ISO strings, `watched` a bitfield string, state may be None).
+RAW_DATASTORE_ITEMS = [
+    {
+        "_id": "tt1375666",
+        "name": "Inception",
+        "type": "movie",
+        "removed": False,
+        "state": {
+            "lastWatched": "2024-05-01T21:00:00.000Z",
+            "timeOffset": 3000000,
+            "duration": 8880000,
+            "timeWatched": 3000000,
+            "video_id": "tt1375666",
+            # Sorts above the series' bitfield: catches sorting on `watched`.
+            "watched": "tt1375666:1:eJyLjgUAARUAuQ==",
+        },
+    },
+    {
+        "_id": "tt0903747",
+        "name": "Breaking Bad",
+        "type": "series",
+        "removed": False,
+        "state": {
+            "lastWatched": "2024-05-02T20:00:00.000Z",
+            "timeOffset": 1200000,
+            "duration": 2700000,
+            "timeWatched": 1200000,
+            "video_id": "tt0903747:2:3",
+            "watched": "tt0903747:2:3:5:eJyLjgUAARUAuQ==",
+        },
+    },
+    {
+        "_id": "tt0111161",
+        "name": "No Last Watched",
+        "type": "movie",
+        "removed": False,
+        "state": {"timeOffset": 600000, "duration": 8520000, "timeWatched": 600000},
+    },
+    {"_id": "tt0068646", "name": "No State", "type": "movie", "state": None},
+    {
+        "_id": "tt0133093",
+        "name": "Removed",
+        "type": "movie",
+        "removed": True,
+        "state": {
+            "lastWatched": "2024-05-03T20:00:00.000Z",
+            "timeOffset": 1000000,
+            "duration": 8160000,
+            "timeWatched": 1000000,
+        },
+    },
+]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_end_to_end_raw_library(
+    hass: HomeAssistant, mock_config_entry
+):
+    """Real client processing + real coordinator selection on raw Stremio data."""
+    client = StremioClient("test@example.com", "password")
+    client._auth_key = "test_key"
+
+    response = MagicMock(status=200)
+    response.json = AsyncMock(return_value={"result": RAW_DATASTORE_ITEMS})
+    session = MagicMock()
+    session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+    session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=client, entry=mock_config_entry
+    )
+
+    with patch.object(
+        client, "_get_session", AsyncMock(return_value=session)
+    ), patch.object(
+        client, "async_get_user", AsyncMock(return_value=MOCK_USER_DATA)
+    ), patch.object(
+        client, "async_get_series_metadata", AsyncMock(return_value=None)
+    ):
+        data = await coordinator._async_update_data()
+
+    current = data["current_watching"]
+    assert current["imdb_id"] == "tt0903747"
+    assert (current["season"], current["episode"]) == (2, 3)
+    assert current["time_offset"] == 1200
+    assert current["duration"] == 2700
+    assert current["progress_percent"] == pytest.approx(44.4, abs=0.1)
+    assert data["last_watched"]["imdb_id"] == "tt0903747"
+
+    library_ids = [i["imdb_id"] for i in data["library"]]
+    assert "tt0133093" not in library_ids
+    assert "tt0068646" in library_ids
+    assert data["library_count"] == 4
+    assert [i["imdb_id"] for i in data["continue_watching"]] == [
+        "tt0903747",
+        "tt1375666",
+        "tt0111161",
+    ]
 
 
 @pytest.mark.asyncio
