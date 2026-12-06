@@ -1,20 +1,22 @@
-# New Episode Alert - Stremio Automation Example
+# Episode Progress Alert - Stremio Automation Example
 #
-# This automation notifies you when TV shows you're watching have new episodes.
-# It uses the stremio_new_episodes_detected event which fires when the integration
-# detects that a series in your continue watching list has advanced to a new episode.
+# This automation notifies you when you move on to a later episode of a series.
+# It uses the stremio_new_episodes_detected event which, despite its name, fires
+# when a series in your continue watching list advances to a later episode
+# (e.g. you started the next one). It does NOT detect newly released episodes;
+# use the stremio.get_upcoming_episodes service for air dates.
 #
 # Prerequisites:
 # - Stremio integration configured
 # - Mobile app or notification service set up
 #
 # How it works:
-# The integration tracks the last known episode for each series. When a new episode
-# appears (e.g., you went from S02E05 to S02E06), this event is fired.
+# The integration tracks the last known episode for each series. When your progress
+# moves to a later episode (e.g., you went from S02E05 to S02E06), this event is fired.
 
 # Basic notification automation
-alias: "Stremio: New Episode Alert"
-description: "Notify when shows in your continue watching have new episodes"
+alias: "Stremio: Episode Progress Alert"
+description: "Notify when you move on to a later episode of a series"
 mode: single
 
 trigger:
@@ -22,17 +24,16 @@ trigger:
     event_type: stremio_new_episodes_detected
 
 action:
-  # Send a notification for each series with new episodes
+  # Send a notification for each series whose progress moved on
   - repeat:
       for_each: "{{ trigger.event.data.series }}"
       sequence:
         - service: notify.mobile_app_your_phone # Change to your notification service
           data:
-            title: "📺 New Episode: {{ repeat.item.title }}"
+            title: "📺 {{ repeat.item.title }}"
             message: >
-              S{{ '%02d' % repeat.item.new_season }}E{{ '%02d' % repeat.item.new_episode }}
+              Moved on to S{{ '%02d' % repeat.item.new_season }}E{{ '%02d' % repeat.item.new_episode }}
               {% if repeat.item.episode_title %} - {{ repeat.item.episode_title }}{% endif %}
-              is ready to watch!
             data:
               # Poster image for rich notifications
               image: "{{ repeat.item.poster }}"
@@ -45,14 +46,14 @@ action:
               # Actionable notification buttons
               actions:
                 - action: "WATCH_{{ repeat.item.imdb_id }}"
-                  title: "Watch Now"
+                  title: "Continue"
                 - action: DISMISS
-                  title: "Later"
+                  title: "Dismiss"
 
 ---
 # Alternative: Single notification listing all shows
-alias: "Stremio: New Episodes Summary"
-description: "Single notification summarizing all new episodes"
+alias: "Stremio: Episode Progress Summary"
+description: "Single notification summarizing series you moved on in"
 mode: single
 
 trigger:
@@ -62,7 +63,7 @@ trigger:
 action:
   - service: notify.mobile_app_your_phone
     data:
-      title: "📺 {{ trigger.event.data.series_count }} Show(s) Have New Episodes"
+      title: "📺 Moved on in {{ trigger.event.data.series_count }} show(s)"
       message: >
         {% for show in trigger.event.data.series %}
         • {{ show.title }} - S{{ '%02d' % show.new_season }}E{{ '%02d' % show.new_episode }}
@@ -97,7 +98,7 @@ condition:
 action:
   - service: notify.mobile_app_your_phone
     data:
-      title: "🔥 Must-Watch Episode Available!"
+      title: "🔥 Started the next episode"
       message: >
         {% for show in trigger.event.data.series %}
         {% if show.imdb_id in ['tt0903747', 'tt2861424'] %}
@@ -110,8 +111,8 @@ action:
 
 ---
 # Integration with TTS announcement
-alias: "Stremio: Announce New Episode"
-description: "Announce new episodes on a smart speaker"
+alias: "Stremio: Announce Next Episode"
+description: "Announce when you move on to the next episode on a smart speaker"
 mode: single
 
 trigger:
@@ -130,7 +131,7 @@ action:
       entity_id: tts.google_translate_say
     data:
       message: >
-        New episode available! 
+        Now watching 
         {{ trigger.event.data.series[0].title }}, 
         Season {{ trigger.event.data.series[0].new_season }}, 
         Episode {{ trigger.event.data.series[0].new_episode }}

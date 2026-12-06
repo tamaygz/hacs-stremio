@@ -795,7 +795,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
 
-        # Check for new episodes in series the user is watching
+        # Check for series where the user moved on to a later episode
         self._check_for_new_episodes(continue_watching)
 
         # Fire resume_available event if there's resumable content
@@ -808,10 +808,11 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._previous_library_count = library_count
 
     def _check_for_new_episodes(self, continue_watching: list[dict[str, Any]]) -> None:
-        """Check for new episodes in series and fire event if detected.
+        """Fire EVENT_NEW_EPISODES when progress in a series moves to a later episode.
 
-        This detects when a series the user has been watching has new episodes
-        available that they haven't seen yet.
+        Compares each series' current (season, episode) in continue watching with
+        the previous poll, so it fires when the user starts the next episode.
+        It does not detect newly released episodes.
 
         Args:
             continue_watching: List of continue watching items
@@ -836,7 +837,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if imdb_id in self._previous_series_episodes:
                 prev_season, prev_episode = self._previous_series_episodes[imdb_id]
 
-                # New episode detected if season or episode increased
+                # Progress moved on if season or episode increased
                 if season > prev_season or (
                     season == prev_season and episode > prev_episode
                 ):
@@ -853,7 +854,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         }
                     )
                     _LOGGER.debug(
-                        "New episode detected for %s: S%02dE%02d -> S%02dE%02d",
+                        "Episode progress moved for %s: S%02dE%02d -> S%02dE%02d",
                         item.get("title"),
                         prev_season,
                         prev_episode,
@@ -864,10 +865,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Update tracking
         self._previous_series_episodes = current_series_episodes
 
-        # Fire event if new episodes were detected
+        # Fire event if any series moved to a later episode
         if new_episodes_detected:
             _LOGGER.info(
-                "Firing new episodes detected event for %d series",
+                "Firing episode progress event for %d series",
                 len(new_episodes_detected),
             )
             self.hass.bus.async_fire(

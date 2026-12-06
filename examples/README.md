@@ -11,7 +11,7 @@ Copy any of these YAML files to your Home Assistant configuration and customize 
 ### 1. Notification Automations
 
 - **new_content_notification.yaml**: Get notified when new content is available in your library
-- **new_episode_alert.yaml**: Get notified when TV shows you're watching have new episodes
+- **new_episode_alert.yaml**: Get notified when you move on to a later episode of a series (not new releases)
 - **playback_notification.yaml**: Notify family members when media starts playing
 
 ### 2. Device Control & Resume
@@ -45,7 +45,7 @@ These automations use Stremio integration events. See [Events Documentation](../
 | `stremio_playback_started` | Fired when playback begins |
 | `stremio_playback_stopped` | Fired when playback ends |
 | `stremio_new_content` | Fired when library changes |
-| `stremio_new_episodes_detected` | Fired when series have new episodes |
+| `stremio_new_episodes_detected` | Fired when your progress in a series moves to a later episode |
 | `stremio_resume_available` | Fired when resumable content exists |
 
 ## Usage
