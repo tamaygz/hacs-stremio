@@ -69,6 +69,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self.client = client
         self._previous_watching: dict[str, Any] | None = None
+        self._last_resume_key: tuple[Any, Any, Any] | None = None
         self._previous_library_count: int = 0
         self._previous_series_episodes: dict[str, tuple[int, int]] = (
             {}
@@ -794,9 +795,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Check for series where the user moved on to a later episode
         self._check_for_new_episodes(continue_watching)
 
-        # Fire resume_available event if there's resumable content
-        # This event is fired on every update when there's resumable content
-        # Automations can filter based on their own conditions (e.g., Apple TV turning on)
+        # Fire resume_available when the resumable title/episode changes
         self._fire_resume_available_event(data)
 
         # Update previous state
@@ -876,11 +875,11 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
     def _fire_resume_available_event(self, data: dict[str, Any]) -> None:
-        """Fire event when resumable content is available.
+        """Fire event when the resumable item changes.
 
-        This event provides information needed for "resume on device power-on"
-        automations. It fires whenever there's content that can be resumed,
-        allowing automations to react when combined with device state triggers.
+        Fires once when a title (or series episode) becomes resumable, not on
+        every poll. Progress changes on the same item do not fire again; once
+        nothing is resumable, the same item fires again when it comes back.
 
         Args:
             data: Current coordinator data
@@ -891,13 +890,20 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Prefer the most recent unfinished item, however old, then last_watched
         resume_item = data.get("resume_item") or current_watching or last_watched
 
-        if not resume_item:
+        # Only resumable if there's actual progress (between 1% and 95%)
+        if not resume_item or not (1 < resume_item.get("progress_percent", 0) < 95):
+            self._last_resume_key = None
             return
+        progress_percent = resume_item["progress_percent"]
 
-        # Only fire if there's actual progress to resume (between 1% and 95%)
-        progress_percent = resume_item.get("progress_percent", 0)
-        if not (1 < progress_percent < 95):
+        key = (
+            resume_item.get("imdb_id"),
+            resume_item.get("season"),
+            resume_item.get("episode"),
+        )
+        if key == self._last_resume_key:
             return
+        self._last_resume_key = key
 
         # Build event data
         event_data = {

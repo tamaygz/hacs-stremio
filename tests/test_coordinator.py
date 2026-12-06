@@ -222,6 +222,31 @@ async def test_coordinator_current_watching_requires_recent_watch(
 
 
 @pytest.mark.asyncio
+async def test_resume_available_fires_only_when_item_changes(
+    hass: HomeAssistant, mock_config_entry
+):
+    """resume_available fires once per resumable item, not on every poll."""
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=AsyncMock(), entry=mock_config_entry
+    )
+    resume = []
+    hass.bus.async_listen(EVENT_RESUME_AVAILABLE, resume.append)
+
+    def poll(imdb_id, percent=40):
+        item = {"imdb_id": imdb_id, "title": imdb_id, "progress_percent": percent}
+        coordinator._fire_events({"resume_item": item} if imdb_id else {})
+
+    poll("tt1")
+    poll("tt1", 50)  # same item, more progress: no event
+    poll("tt2")
+    poll(None)
+    poll("tt2")
+    await hass.async_block_till_done()
+
+    assert [e.data["media_id"] for e in resume] == ["tt1", "tt2", "tt2"]
+
+
+@pytest.mark.asyncio
 async def test_coordinator_enriches_last_watched_without_current_watching(
     hass: HomeAssistant, mock_config_entry
 ):

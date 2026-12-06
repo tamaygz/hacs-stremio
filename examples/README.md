@@ -46,7 +46,7 @@ These automations use Stremio integration events. See [Events Documentation](../
 | `stremio_playback_stopped` | Fired when playback ends |
 | `stremio_new_content` | Fired when library changes |
 | `stremio_new_episodes_detected` | Fired when your progress in a series moves to a later episode |
-| `stremio_resume_available` | Fired when resumable content exists |
+| `stremio_resume_available` | Fired when the resumable title changes |
 
 ## Usage
 
