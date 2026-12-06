@@ -25,7 +25,6 @@ from .const import (
     DEFAULT_STREAM_QUALITY_PREFERENCE,
     DOMAIN,
     EVENT_NEW_CONTENT,
-    EVENT_PLAYBACK_STARTED,
     SERVICE_ADD_TO_LIBRARY,
     SERVICE_BROWSE_CATALOG,
     SERVICE_GET_ADDONS,
@@ -675,17 +674,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         except HandoverError as err:
             raise HomeAssistantError(f"Handover failed: {err}") from err
 
-        # Fire event
-        hass.bus.async_fire(
-            EVENT_PLAYBACK_STARTED,
-            {
-                "device_id": device_id,
-                "media_id": media_id,
-                "stream_url": stream_url,
-                "method": method,
-            },
-        )
-
+        # Playback events come from the coordinator only; never put stream_url
+        # (may embed debrid API keys) on the event bus.
         # Schedule a refresh after a short delay to allow Stremio's backend to sync
         coordinator.schedule_refresh_after_playback()
 
