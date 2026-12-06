@@ -486,8 +486,8 @@ class HandoverManager:
 
         _LOGGER.warning(
             "VLC deep links do NOT work on tvOS. Use AirPlay method instead. "
-            "Generated URL (will likely fail): %s",
-            deep_link[:100],
+            "Generated a vlc:// link for host %s (will likely fail)",
+            redact_url(stream_url),
         )
         return deep_link
 

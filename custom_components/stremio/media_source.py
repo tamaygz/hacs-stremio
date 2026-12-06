@@ -21,6 +21,7 @@ from homeassistant.components.media_source import (
 )
 from homeassistant.components.media_source.const import URI_SCHEME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_SHOW_COPY_URL, DEFAULT_SHOW_COPY_URL, DOMAIN
 from .url_helpers import redact_url
@@ -201,7 +202,31 @@ class StremioMediaSource(MediaSource):
             _CURRENT_ENTRY.reset(token)
         if multi and entry_id:
             _prefix_identifiers(result, entry_id)
+        if not self._is_stremio_player(item.target_media_player):
+            self._play_streams_by_url(result)
         return result
+
+    def _is_stremio_player(self, entity_id: str | None) -> bool:
+        """Return True if entity_id is one of this integration's media players."""
+        entry = er.async_get(self.hass).async_get(entity_id) if entity_id else None
+        return entry is not None and entry.platform == DOMAIN
+
+    def _play_streams_by_url(self, node: BrowseMediaSource) -> None:
+        """Give other players a picked stream as its plain URL.
+
+        HA's Apple TV integration plays every media-source item as audio (RAOP),
+        which fails for video; a plain URL makes it use AirPlay video, and every
+        other player can play it as is. The Stremio player keeps the media-source
+        id because its handover needs the title and IMDb id from it.
+        """
+        for child in node.children or []:
+            if not child.can_play or "#" not in child.identifier:
+                continue
+            fragment = child.identifier.rsplit("#", 1)[1]
+            if fragment and not fragment.isdigit():
+                url = unquote(fragment)
+                child.media_content_id = url
+                child.media_content_type = self._get_mime_type(url, {})
 
     async def _async_browse(self, identifier: str) -> BrowseMediaSource:
         """Browse Stremio media library.
