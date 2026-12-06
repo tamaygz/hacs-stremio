@@ -169,7 +169,9 @@ class StremioMediaSource(MediaSource):
             return PlayMedia(url=stream_url, mime_type=mime_type)
 
         except Exception as err:
-            _LOGGER.error("Error resolving media %s: %s", identifier, err)
+            _LOGGER.error(
+                "Error resolving media %s: %s", identifier.split("#", 1)[0], err
+            )
             raise Unresolvable(f"Failed to resolve media: {err}") from err
 
     async def async_browse_media(
@@ -185,7 +187,9 @@ class StremioMediaSource(MediaSource):
             BrowseMediaSource with browsable content
         """
         identifier = item.identifier or ROOT_IDENTIFIER
-        _LOGGER.debug("Browsing media with identifier: %s", identifier)
+        # copyurl: identifiers carry a raw stream URL: never log it
+        if not identifier.startswith("copyurl:"):
+            _LOGGER.debug("Browsing media with identifier: %s", identifier)
 
         try:
             # Handle root level browsing
