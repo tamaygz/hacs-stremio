@@ -633,10 +633,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Determine current and last watched
             if continue_watching:
-                # Sort by watched_at if available (numeric timestamp, 0 as default)
+                # Sort by watched_at (ISO-8601 string, "" when missing)
                 sorted_watching = sorted(
                     continue_watching,
-                    key=lambda x: x.get("watched_at") or 0,
+                    key=lambda x: x.get("watched_at") or "",
                     reverse=True,
                 )
 

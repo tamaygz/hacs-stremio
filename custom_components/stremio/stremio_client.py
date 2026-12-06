@@ -433,8 +433,10 @@ class StremioClient:
                 ]
 
                 # Sort by most recently watched and limit
+                # lastWatched is an ISO-8601 string; ISO strings sort chronologically as text
                 watching.sort(
-                    key=lambda x: x.get("state", {}).get("lastWatched", 0), reverse=True
+                    key=lambda x: (x.get("state") or {}).get("lastWatched") or "",
+                    reverse=True,
                 )
                 watching = watching[:limit]
 
@@ -1457,7 +1459,7 @@ class StremioClient:
                     "season": season,
                     "episode": episode,
                     "flagged_watched": state.get("flaggedWatched", 0),
-                    "watched_at": state.get("watched") or state.get("lastWatched"),
+                    "watched_at": state.get("lastWatched") or None,
                 }
                 items.append(processed_item)
             except (AttributeError, TypeError, KeyError) as err:
@@ -1532,7 +1534,7 @@ class StremioClient:
                     "episode": episode,
                     "episode_title": None,  # Will be populated if metadata is fetched
                     "year": item.get("year"),
-                    "watched_at": state.get("watched") or state.get("lastWatched"),
+                    "watched_at": state.get("lastWatched") or None,
                 }
                 items.append(processed_item)
             except (AttributeError, TypeError, KeyError) as err:

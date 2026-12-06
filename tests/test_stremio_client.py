@@ -408,3 +408,58 @@ class TestGetStreamsIntegration:
             assert result[0]["title"] == "1080p BluRay"
             # 720p should still be included
             assert len(result) == 2
+
+
+class TestContinueWatchingSort:
+    """Regression: continue watching sorts by lastWatched only."""
+
+    @pytest.mark.asyncio
+    async def test_sort_ignores_watched_bitfield_and_missing_last_watched(self):
+        """A `watched` bitfield or missing lastWatched must not crash or win."""
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+
+        raw_items = [
+            {
+                "_id": "tt0903747",
+                "name": "Series",
+                "type": "series",
+                "state": {
+                    "timeWatched": 100,
+                    "lastWatched": "2024-01-01T00:00:00.000Z",
+                    "watched": "tt0903747:1:5:5:eJyrVkrLzEktUrJS",
+                },
+            },
+            {
+                "_id": "tt0000001",
+                "name": "No Timestamp",
+                "type": "movie",
+                "state": {"timeWatched": 50},
+            },
+            {
+                "_id": "tt0000002",
+                "name": "Latest",
+                "type": "movie",
+                "state": {
+                    "timeWatched": 10,
+                    "lastWatched": "2024-06-01T00:00:00.000Z",
+                },
+            },
+        ]
+
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": raw_items})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with patch.object(client, "_get_session", AsyncMock(return_value=session)):
+            result = await client.async_get_continue_watching()
+
+        assert [item["imdb_id"] for item in result] == [
+            "tt0000002",
+            "tt0903747",
+            "tt0000001",
+        ]
+        assert result[1]["watched_at"] == "2024-01-01T00:00:00.000Z"
+        assert result[2]["watched_at"] is None
