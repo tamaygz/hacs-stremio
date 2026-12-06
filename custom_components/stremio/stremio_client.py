@@ -40,7 +40,7 @@ COLLECTION_LIBRARY_ITEM = "libraryItem"
 COLLECTION_USER = "user"
 
 # Playback state defaults
-MIN_WATCHING_PROGRESS = 1  # Ensure items appear in Stremio's continue watching list
+MIN_WATCHING_PROGRESS = 1  # ms; ensure items appear in Stremio's continue watching list
 
 
 def _utc_iso_ms_z() -> str:
@@ -1282,8 +1282,9 @@ class StremioClient:
                 media_id, media_type, season, episode
             )
 
-            progress_value = int(progress or 0)
-            duration_value = int(duration or 0)
+            # Stremio stores times in milliseconds; callers pass seconds.
+            progress_value = int(progress or 0) * 1000
+            duration_value = int(duration or 0) * 1000
             # Defensive clamp for direct client calls outside service schema validation.
             if progress_value < 0:
                 progress_value = 0
@@ -1431,8 +1432,12 @@ class StremioClient:
 
                 # Extract watch state data
                 state = item.get("state", {})
-                progress = state.get("timeOffset", state.get("timeWatched", 0))
-                duration = state.get("duration", 0)
+                # Stremio stores times in milliseconds; expose seconds.
+                progress = (
+                    int(state.get("timeOffset", state.get("timeWatched", 0)) or 0)
+                    // 1000
+                )
+                duration = int(state.get("duration", 0) or 0) // 1000
 
                 # Parse season/episode from video_id (format: imdb:season:episode)
                 video_id = state.get("video_id", "")
@@ -1528,8 +1533,12 @@ class StremioClient:
                     "title": name,
                     "type": item_type,
                     "poster": item.get("poster"),
-                    "progress": state.get("timeOffset", state.get("timeWatched", 0)),
-                    "duration": state.get("duration", 0),
+                    # Stremio stores times in milliseconds; expose seconds.
+                    "progress": int(
+                        state.get("timeOffset", state.get("timeWatched", 0)) or 0
+                    )
+                    // 1000,
+                    "duration": int(state.get("duration", 0) or 0) // 1000,
                     "season": season,
                     "episode": episode,
                     "episode_title": None,  # Will be populated if metadata is fetched

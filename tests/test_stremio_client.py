@@ -425,7 +425,7 @@ class TestContinueWatchingSort:
                 "name": "Series",
                 "type": "series",
                 "state": {
-                    "timeWatched": 100,
+                    "timeWatched": 100000,
                     "lastWatched": "2024-01-01T00:00:00.000Z",
                     "watched": "tt0903747:1:5:5:eJyrVkrLzEktUrJS",
                 },
@@ -434,14 +434,14 @@ class TestContinueWatchingSort:
                 "_id": "tt0000001",
                 "name": "No Timestamp",
                 "type": "movie",
-                "state": {"timeWatched": 50},
+                "state": {"timeWatched": 50000},
             },
             {
                 "_id": "tt0000002",
                 "name": "Latest",
                 "type": "movie",
                 "state": {
-                    "timeWatched": 10,
+                    "timeWatched": 10000,
                     "lastWatched": "2024-06-01T00:00:00.000Z",
                 },
             },
@@ -463,3 +463,51 @@ class TestContinueWatchingSort:
         ]
         assert result[1]["watched_at"] == "2024-01-01T00:00:00.000Z"
         assert result[2]["watched_at"] is None
+
+
+class TestMillisecondConversion:
+    """Regression: Stremio stores times in ms; the client exposes seconds."""
+
+    def test_process_library_items_converts_ms_to_seconds(self):
+        """Raw ms timeOffset/duration become integer seconds."""
+        client = StremioClient("test@example.com", "password")
+        raw = [
+            {
+                "_id": "tt0111161",
+                "name": "Movie",
+                "type": "movie",
+                "state": {"timeOffset": 3600000, "duration": 7200000},
+            }
+        ]
+
+        result = client._process_library_items(raw)
+
+        assert result[0]["progress"] == 3600
+        assert result[0]["duration"] == 7200
+
+    @pytest.mark.asyncio
+    async def test_update_watch_progress_writes_ms(self):
+        """Seconds from callers are written to Stremio as ms."""
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(
+                client,
+                "async_find_existing_item",
+                AsyncMock(return_value={"_id": "tt0111161", "state": {}}),
+            ),
+        ):
+            assert await client.async_update_watch_progress(
+                "tt0111161", progress=120
+            )
+
+        state = session.post.call_args.kwargs["json"]["changes"][0]["state"]
+        assert state["timeOffset"] == 120000
