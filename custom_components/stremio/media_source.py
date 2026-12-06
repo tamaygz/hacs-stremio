@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import quote, unquote
 
 from homeassistant.components.media_player import BrowseError, MediaClass, MediaType
 from homeassistant.components.media_source import (
@@ -74,8 +75,6 @@ class StremioMediaSource(MediaSource):
             Unresolvable: If the media cannot be resolved
         """
         identifier = item.identifier
-        _LOGGER.debug("Resolving media for identifier: %s", identifier)
-
         if not identifier:
             raise Unresolvable("No media identifier provided")
 
@@ -90,6 +89,18 @@ class StremioMediaSource(MediaSource):
             # Return the URL as playable so it can be handled
             mime_type = self._get_mime_type(stream_url, {})
             return PlayMedia(url=stream_url, mime_type=mime_type)
+
+        # The fragment after "#" may be a stream URL: never log it
+        _LOGGER.debug("Resolving media for identifier: %s", identifier.split("#", 1)[0])
+
+        # Stream picked in the browser: type/id[/season/episode]#<quoted url>.
+        # Play exactly that URL; re-fetching streams could return a different list.
+        # A numeric fragment is a legacy stream index and still goes through the fetch below.
+        if "#" in identifier and not identifier.rsplit("#", 1)[1].isdigit():
+            stream_url = unquote(identifier.rsplit("#", 1)[1])
+            if not stream_url:
+                raise Unresolvable("No playable stream URL available")
+            return PlayMedia(url=stream_url, mime_type=self._get_mime_type(stream_url, {}))
 
         # Get coordinator from hass.data
         entries = self.hass.data.get(DOMAIN, {})
@@ -1033,12 +1044,13 @@ class StremioMediaSource(MediaSource):
             # Get the stream URL for display
             stream_url = stream.get("url") or stream.get("externalUrl") or ""
 
-            # Create stream identifier for playback
-            # Format: type/media_id or type/media_id/season/episode with stream index
+            # Create stream identifier for playback: the chosen URL itself, quoted
+            # Format: type/media_id[/season/episode]#<quoted stream url>
             if media_type == "series" and season and episode:
-                stream_identifier = f"{media_type}/{media_id}/{season}/{episode}#{idx}"
+                stream_identifier = f"{media_type}/{media_id}/{season}/{episode}"
             else:
-                stream_identifier = f"{media_type}/{media_id}#{idx}"
+                stream_identifier = f"{media_type}/{media_id}"
+            stream_identifier += f"#{quote(stream_url, safe='')}"
 
             # Add the main playable stream entry
             # Use TRACK media class to render as list item instead of thumbnail grid

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import unquote
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -311,8 +312,8 @@ class StremioMediaPlayer(
         media information and triggers a handover to Apple TV if configured.
 
         The media_id format from StremioMediaSource (via async_resolve_media):
-        - media-source://stremio/{type}/{imdb_id}#{stream_index}
-        - media-source://stremio/{type}/{imdb_id}/{season}/{episode}#{stream_index}
+        - media-source://stremio/{type}/{imdb_id}#{quoted_stream_url}
+        - media-source://stremio/{type}/{imdb_id}/{season}/{episode}#{quoted_stream_url}
 
         Direct URL format (from external calls):
         - http(s)://... (direct stream URL)
@@ -322,10 +323,16 @@ class StremioMediaPlayer(
             media_id: The media content identifier or URL
             **kwargs: Additional arguments (e.g., extra for metadata)
         """
+        # media_id may embed a stream URL (direct or after "#"): never log it in full
+        log_id = (
+            redact_url(media_id)
+            if media_id.startswith(("http://", "https://"))
+            else media_id.split("#", 1)[0]
+        )
         _LOGGER.debug(
             "Play media requested - type=%s, id=%s, kwargs=%s",
             media_type,
-            media_id,
+            log_id,
             kwargs,
         )
 
@@ -340,7 +347,7 @@ class StremioMediaPlayer(
             _LOGGER.info(
                 "Apple TV handover not configured. Enable it in integration options "
                 "to play media on Apple TV. media_id=%s",
-                media_id,
+                log_id,
             )
             return
 
@@ -360,7 +367,7 @@ class StremioMediaPlayer(
 
         # Case 2: media-source:// URI format from media browser
         elif media_id.startswith("media-source://stremio/"):
-            # Format: media-source://stremio/{type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            # Format: media-source://stremio/{type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
             identifier = media_id.replace("media-source://stremio/", "")
             stream_url, title, media_info = await self._resolve_and_build_media_info(
                 identifier
@@ -387,7 +394,7 @@ class StremioMediaPlayer(
             _LOGGER.warning(
                 "Could not determine stream URL for media_id=%s. "
                 "Ensure streams are available for this media.",
-                media_id,
+                log_id,
             )
             raise HomeAssistantError(
                 f"No stream URL found for media: {media_id}. "
@@ -450,7 +457,7 @@ class StremioMediaPlayer(
         """Resolve a media source identifier to a stream URL.
 
         Args:
-            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
 
         Returns:
             Tuple of (stream_url, title) or (None, None) if not found
@@ -467,22 +474,22 @@ class StremioMediaPlayer(
         stream URL, and enriches the media info with data from the library.
 
         Args:
-            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{stream_index}]
+            identifier: Format: {type}/{imdb_id}[/{season}/{episode}][#{quoted_stream_url}]
 
         Returns:
             Tuple of (stream_url, title, media_info) or (None, None, {}) if not found
         """
         media_info: dict[str, Any] = {}
 
-        # Extract stream index if present
+        # Fragment is the quoted stream URL picked in the browser, or a legacy index
         stream_index: int = 0
+        picked_url: str | None = None
         if "#" in identifier:
-            identifier, stream_index_str = identifier.rsplit("#", 1)
-            try:
-                stream_index = int(stream_index_str)
-            except ValueError:
-                _LOGGER.warning("Invalid stream index: %s, using 0", stream_index_str)
-                stream_index = 0
+            identifier, fragment = identifier.rsplit("#", 1)
+            if fragment.isdigit():
+                stream_index = int(fragment)
+            else:
+                picked_url = unquote(fragment)
 
         # Parse identifier: type/media_id or type/media_id/season/episode
         parts = identifier.split("/")
@@ -582,6 +589,9 @@ class StremioMediaPlayer(
                             media_info.get("progress_percent"),
                         )
                         break
+
+        if picked_url is not None:  # empty: the picked stream had no URL
+            return picked_url or None, None, media_info
 
         # Get streams from API
         try:
