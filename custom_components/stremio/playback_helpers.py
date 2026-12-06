@@ -70,16 +70,13 @@ async def _async_pick_device(
         raise HomeAssistantError(
             "No Apple TV found; configure the target device in the integration options"
         )
-    for name in devices:
-        if any(kw in name.lower() for kw in ("apple tv", "tv", "appletv")):
-            return name
-    name = next(iter(devices))
-    _LOGGER.warning(
-        "No Apple TV among discovered devices, using %s. "
-        "Consider configuring the target device in integration options.",
-        name,
-    )
-    return name
+    if len(devices) > 1:
+        raise HomeAssistantError(
+            "Several Apple TVs found ("
+            + ", ".join(devices)
+            + "); configure the target device in the integration options"
+        )
+    return next(iter(devices))
 
 
 async def async_handover(

@@ -23,6 +23,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .url_helpers import redact_url
 
@@ -807,8 +808,8 @@ class HandoverManager:
     async def _find_media_player_entity(self, device_name: str) -> str:
         """Find a media_player entity_id for a device name.
 
-        Searches Home Assistant's entity registry for a media_player entity
-        that matches the given device name.
+        Only accepts an apple_tv media_player whose friendly name equals the
+        device name (case-insensitive) or whose entity_id is media_player.<slug>.
 
         Args:
             device_name: The friendly name of the device (e.g., "Living Room Apple TV")
@@ -817,33 +818,39 @@ class HandoverManager:
             The entity_id of the matching media_player
 
         Raises:
-            HandoverError: If no matching entity is found
+            HandoverError: If no or several matching entities are found
         """
-        # Normalize the device name for comparison
-        normalized_name = device_name.lower().replace(" ", "_").replace("-", "_")
+        wanted = device_name.strip().lower()
+        slug_entity_id = "media_player." + wanted.replace(" ", "_").replace("-", "_")
+        registry = er.async_get(self.hass)
 
-        # Search through all media_player entities
-        all_states = self.hass.states.async_all("media_player")
+        # Only an Apple TV whose name matches exactly: a substring match could
+        # send the stream to a speaker or another player in the same room.
+        matches = [
+            state.entity_id
+            for state in self.hass.states.async_all("media_player")
+            if (entry := registry.async_get(state.entity_id)) is not None
+            and entry.platform == "apple_tv"
+            and (
+                state.entity_id == slug_entity_id
+                or str(state.attributes.get("friendly_name", "")).strip().lower()
+                == wanted
+            )
+        ]
 
-        for state in all_states:
-            # Check if entity_id contains the normalized device name
-            if normalized_name in state.entity_id.lower():
-                _LOGGER.debug(
-                    "Found media_player entity '%s' for device '%s'",
-                    state.entity_id,
-                    device_name,
-                )
-                return state.entity_id
+        if len(matches) == 1:
+            _LOGGER.debug(
+                "Found media_player entity '%s' for device '%s'",
+                matches[0],
+                device_name,
+            )
+            return matches[0]
 
-            # Also check friendly name
-            friendly_name = state.attributes.get("friendly_name", "").lower()
-            if device_name.lower() in friendly_name:
-                _LOGGER.debug(
-                    "Found media_player entity '%s' by friendly name for device '%s'",
-                    state.entity_id,
-                    device_name,
-                )
-                return state.entity_id
+        if matches:
+            raise HandoverError(
+                f"Several Apple TVs match '{device_name}': {', '.join(matches)}. "
+                f"Please provide the entity_id of the one to use."
+            )
 
         # If we have discovered devices, provide more helpful error
         if device_name in self._discovered_devices:
@@ -922,8 +929,7 @@ class HandoverManager:
         normalized_entity = normalize(entity_base)
         normalized_friendly = normalize(friendly_name) if friendly_name else ""
 
-        best_match = None
-        best_score = 0
+        scores: dict[str, int] = {}
 
         for device_name in self._discovered_devices:
             normalized_device = normalize(device_name)
@@ -953,33 +959,26 @@ class HandoverManager:
             ):
                 score = 70
 
-            # Partial word match
-            else:
-                entity_words = set(entity_base.lower().replace("_", " ").split())
-                device_words = set(device_name.lower().split())
-                common_words = entity_words & device_words
-                if common_words:
-                    score = len(common_words) * 20
+            if score:
+                scores[device_name] = score
 
-            if score > best_score:
-                best_score = score
-                best_match = device_name
-                _LOGGER.debug(
-                    "New best match: '%s' with score %d (entity: '%s', friendly: '%s')",
-                    device_name,
-                    score,
-                    entity_base,
-                    friendly_name,
+        if scores:
+            best_score = max(scores.values())
+            best = [name for name, score in scores.items() if score == best_score]
+            if len(best) > 1:
+                # Equally good matches: refuse rather than guess.
+                raise HandoverError(
+                    f"Several Apple TVs match entity '{entity_id}': "
+                    f"{', '.join(repr(name) for name in best)}. "
+                    f"Configure the Apple TV device name in the integration options."
                 )
-
-        if best_match and best_score >= 40:
             _LOGGER.info(
                 "Mapped entity_id '%s' to device name '%s' (score: %d)",
                 entity_id,
-                best_match,
+                best[0],
                 best_score,
             )
-            return best_match
+            return best[0]
 
         # No match found - provide helpful error
         available_devices = ", ".join(f"'{name}'" for name in self._discovered_devices)
