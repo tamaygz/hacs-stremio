@@ -79,9 +79,7 @@ class StremioClient:
         self._owns_session: bool = session is None  # Track if we created the session
         self._last_auth_time: float = 0
         _LOGGER.debug(
-            "StremioClient initialized for user: %s (external_session=%s)",
-            email,
-            session is not None,
+            "StremioClient initialized (external_session=%s)", session is not None
         )
 
     @staticmethod
@@ -187,7 +185,7 @@ class StremioClient:
             StremioAuthError: Authentication failed
             StremioConnectionError: Connection failed
         """
-        _LOGGER.info("Authenticating with Stremio API for user: %s", self._email)
+        _LOGGER.debug("Authenticating with Stremio API")
 
         # Login to Stremio - matching stremio-api-client login params
         payload = {
@@ -275,7 +273,6 @@ class StremioClient:
         return {
             "email": self._email,
             "user_id": user_data.get("_id") or self._user_id,
-            "auth_key": self._auth_key,
         }
 
     async def _async_fetch_raw_library(self, action: str) -> list[Any]:
@@ -307,7 +304,7 @@ class StremioClient:
             _LOGGER.warning("Unexpected library response type: %s", type(library_items))
             library_items = []
 
-        _LOGGER.info("Fetched %d library items from Stremio", len(library_items))
+        _LOGGER.debug("Fetched %d library items from Stremio", len(library_items))
         return library_items
 
     def _continue_watching_from(
@@ -423,7 +420,7 @@ class StremioClient:
             else:
                 video_id = media_id
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Fetching streams for %s (type: %s, video_id: %s)",
                 media_id,
                 media_type,
@@ -452,7 +449,7 @@ class StremioClient:
                 )
 
             if not stream_addons:
-                _LOGGER.info("No stream addons found for %s %s", media_type, media_id)
+                _LOGGER.debug("No stream addons found for %s %s", media_type, media_id)
                 return []
 
             # Query each addon for streams (in parallel)
@@ -471,7 +468,7 @@ class StremioClient:
                     quality_preference,
                 )
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Found %d total streams for %s from %d addons",
                 len(all_streams),
                 video_id,
@@ -857,7 +854,11 @@ class StremioClient:
             stream_url = f"{base_url}/stream/{media_type}/{video_id}.json"
 
             try:
-                _LOGGER.debug("Fetching streams from %s: %s", addon_name, stream_url)
+                _LOGGER.debug(
+                    "Fetching streams from %s (host: %s)",
+                    addon_name,
+                    urllib.parse.urlsplit(stream_url).netloc,
+                )
 
                 async with session.get(
                     stream_url,
@@ -1486,7 +1487,7 @@ class StremioClient:
         )
         addons = data.get("addons", []) or data.get("result", {}).get("addons", [])
 
-        _LOGGER.info("Fetched %d addons from user's collection", len(addons))
+        _LOGGER.debug("Fetched %d addons from user's collection", len(addons))
         return addons
 
     async def async_get_series_metadata(self, media_id: str) -> dict[str, Any] | None:
@@ -1727,7 +1728,7 @@ class StremioClient:
                         )
                         continue
 
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Fetched %d catalog items for %s/%s",
                     len(processed_items),
                     media_type,
@@ -1985,7 +1986,7 @@ class StremioClient:
             # Sort by air date
             upcoming.sort(key=lambda x: x.get("air_date", ""))
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Found %d upcoming episodes in next %d days", len(upcoming), days_ahead
             )
             return upcoming
@@ -2138,7 +2139,7 @@ class StremioClient:
                 except Exception as err:
                     _LOGGER.debug("Error fetching popular content: %s", err)
 
-            _LOGGER.info("Generated %d recommendations", len(recommendations[:limit]))
+            _LOGGER.debug("Generated %d recommendations", len(recommendations[:limit]))
             return recommendations[:limit]
 
         except StremioAuthError:
@@ -2276,7 +2277,7 @@ class StremioClient:
             similar.sort(key=lambda x: x.get("similarity_score", 0), reverse=True)
             result = similar[:limit]
 
-            _LOGGER.info("Found %d similar items for %s", len(result), media_id)
+            _LOGGER.debug("Found %d similar items for %s", len(result), media_id)
             return result
 
         except Exception as err:
@@ -2318,7 +2319,7 @@ class StremioClient:
             data = await self._post(STREMIO_DATASTORE_GET_URL, payload, "find item")
             result = data.get("result", [])
             if result:
-                _LOGGER.info("Found item %s in user's library", media_id)
+                _LOGGER.debug("Found item %s in user's library", media_id)
                 return result[0]
             # If not found in library, fetch metadata from Cinemeta as fallback and construct item
             _LOGGER.debug("Item %s not found in library, fetching metadata", media_id)
@@ -2369,7 +2370,7 @@ class StremioClient:
                         "noNotif": False,
                     },
                 }
-                _LOGGER.info("Fetched metadata for item %s from Cinemeta", media_id)
+                _LOGGER.debug("Fetched metadata for item %s from Cinemeta", media_id)
                 _LOGGER.debug("Item data: %s", item)
                 return item
         except (StremioAuthError, StremioConnectionError):
@@ -2400,7 +2401,7 @@ class StremioClient:
         )
         result = data.get("result", [])
         if result:
-            _LOGGER.info("Found existing item %s in user's library", media_id)
+            _LOGGER.debug("Found existing item %s in user's library", media_id)
             return result[0]
         _LOGGER.debug("Existing item %s not found in library", media_id)
         return None

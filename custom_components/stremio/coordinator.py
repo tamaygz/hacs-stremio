@@ -6,6 +6,7 @@ import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -319,7 +320,8 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._current_stream_url = stream_url
         _LOGGER.debug(
-            "Current stream URL set to: %s", stream_url[:100] if stream_url else None
+            "Current stream host set to: %s",
+            urlsplit(stream_url).netloc if stream_url else None,
         )
 
         # Update the data if we have current_watching
@@ -587,10 +589,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             user = await self._async_fetch_with_retry(
                 self.client.async_get_user, "user profile"
             )
-            _LOGGER.info(
-                "Coordinator: Fetched user profile: %s",
-                user.get("email") if user else "None",
-            )
+            _LOGGER.debug("Coordinator: Fetched user profile")
 
             # Fetch library and continue watching with one download, with retry
             library, continue_watching = await self._async_fetch_with_retry(
@@ -600,14 +599,14 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "library",
             )
             library = self._normalize_media_items(library, "library")
-            _LOGGER.info("Coordinator: Fetched library items count: %d", len(library))
+            _LOGGER.debug("Coordinator: Fetched library items count: %d", len(library))
             if library:
                 _LOGGER.debug("Coordinator: First library item: %s", library[0])
 
             continue_watching = self._normalize_media_items(
                 continue_watching, "continue watching"
             )
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Coordinator: Fetched continue watching count: %d",
                 len(continue_watching),
             )

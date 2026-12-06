@@ -296,7 +296,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
 
         # Log sensor data for debugging
         if self.entity_description.key in ["library_count", "continue_watching_count"]:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Sensor %s: value=%s, previous=%s, coordinator_data_keys=%s",
                 self.entity_description.key,
                 current_value,
@@ -304,7 +304,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 list(self.coordinator.data.keys()) if self.coordinator.data else "None",
             )
             if self.entity_description.key == "library_count" and self.coordinator.data:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor library_count: library items in coordinator data: %d",
                     len(self.coordinator.data.get("library", [])),
                 )
@@ -312,7 +312,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 self.entity_description.key == "continue_watching_count"
                 and self.coordinator.data
             ):
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor continue_watching_count: items in coordinator data: %d",
                     len(self.coordinator.data.get("continue_watching", [])),
                 )
@@ -338,7 +338,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 "library_count",
                 "continue_watching_count",
             ]:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor %s: attributes items count: %d",
                     self.entity_description.key,
                     len(attrs.get("items", [])) if isinstance(attrs, dict) else 0,

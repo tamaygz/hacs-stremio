@@ -20,6 +20,7 @@ import logging
 import re
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -124,7 +125,7 @@ class HandoverManager:
 
         if "192.168." in url or "10.0." in url or "172.16." in url:
             # Local network - this is fine, just log a debug message
-            _LOGGER.debug("Stream URL is on local network: %s", url[:100])
+            _LOGGER.debug("Stream URL is on local network: %s", urlsplit(url).netloc)
 
         return True, None
 
@@ -394,9 +395,9 @@ class HandoverManager:
             raise HandoverError("pyatv library not installed for AirPlay")
 
         _LOGGER.info(
-            "Starting AirPlay handover to '%s': %s",
+            "Starting AirPlay handover to '%s' (stream host: %s)",
             device_name,
-            stream_url[:100],
+            urlsplit(stream_url).netloc,
         )
 
         # Use provided credentials, fall back to stored credentials
@@ -579,9 +580,9 @@ class HandoverManager:
             HandoverError: If handover fails
         """
         _LOGGER.info(
-            "Starting direct handover to '%s': %s",
+            "Starting direct handover to '%s' (stream host: %s)",
             device_entity_id,
-            stream_url[:100],
+            urlsplit(stream_url).netloc,
         )
 
         # Validate entity_id format
@@ -608,9 +609,9 @@ class HandoverManager:
         if stream_format not in (StreamFormat.HLS, StreamFormat.MP4):
             _LOGGER.warning(
                 "Stream format '%s' may not be supported by Apple TV native player. "
-                "Consider using AirPlay method or an HLS/MP4 stream. URL: %s",
+                "Consider using AirPlay method or an HLS/MP4 stream. Host: %s",
                 stream_format.value,
-                stream_url[:100],
+                urlsplit(stream_url).netloc,
             )
 
         try:
@@ -644,9 +645,9 @@ class HandoverManager:
                     "  2. The stream format (%s) is not supported by Apple TV\n"
                     "  3. The stream server doesn't respond correctly to URL verification\n"
                     "Recommendation: Use AirPlay method instead (requires pyatv).\n"
-                    "Stream URL: %s",
+                    "Stream host: %s",
                     stream_format.value,
-                    stream_url[:150],
+                    urlsplit(stream_url).netloc,
                 )
                 raise HandoverError(
                     f"Direct handover failed: Apple TV returned HTTP 500. "
