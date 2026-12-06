@@ -513,6 +513,61 @@ class TestMillisecondConversion:
         assert state["timeOffset"] == 120000
 
 
+class TestPlaybackStateWrites:
+    """Regression: playback writes must not destroy existing Stremio state."""
+
+    async def _write(self, method, existing_state, **kwargs):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+        item = {"_id": "tt0903747", "state": dict(existing_state)}
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(
+                client, "async_find_existing_item", AsyncMock(return_value=item)
+            ),
+        ):
+            assert await getattr(client, method)("tt0903747", **kwargs)
+        return session.post.call_args.kwargs["json"]["changes"][0]["state"]
+
+    @pytest.mark.asyncio
+    async def test_set_watching_without_progress_keeps_resume_position(self):
+        state = await self._write(
+            "async_set_currently_watching",
+            {"video_id": "tt0903747", "timeOffset": 2400000},
+        )
+        assert state["timeOffset"] == 2400000
+
+    @pytest.mark.asyncio
+    async def test_set_watching_new_episode_without_progress_starts_fresh(self):
+        state = await self._write(
+            "async_set_currently_watching",
+            {"video_id": "tt0903747:2:3", "timeOffset": 2400000},
+            media_type="series",
+            season=2,
+            episode=4,
+        )
+        assert state["video_id"] == "tt0903747:2:4"
+        assert state["timeOffset"] == 1
+
+    @pytest.mark.asyncio
+    async def test_mark_watched_keeps_watched_episodes_bitfield(self):
+        bitfield = "tt0903747:2:3:20:eJyrVkrOz0lNyU9JLUpVsjI0MjA2NDE0MjEwsLQwNbI0rQUAk0kHtg=="
+        state = await self._write(
+            "async_mark_watched",
+            {"video_id": "tt0903747:2:3", "watched": bitfield},
+            media_type="series",
+            season=2,
+            episode=3,
+        )
+        assert state["watched"] == bitfield
+        assert state["flaggedWatched"] == 1
+
+
 class TestSingleLibraryFetch:
     """Regression: one datastoreGet per poll serves library and continue watching."""
 

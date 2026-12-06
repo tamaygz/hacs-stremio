@@ -1155,6 +1155,7 @@ class StremioClient:
             library_item["_mtime"] = now
 
             state = self._ensure_state_defaults(library_item.get("state"))
+            previous_video_id = state.get("video_id")
             state["video_id"] = self._build_video_id(
                 media_id, media_type, season, episode
             )
@@ -1172,6 +1173,9 @@ class StremioClient:
                 state["duration"] = duration_value
 
             if mode in ("watching", "progress"):
+                # No progress given for the same video: keep the resume position.
+                if progress is None and state["video_id"] == previous_video_id:
+                    progress_value = int(state.get("timeOffset") or 0)
                 # Watching mode requires a minimum progress to show up in continue watching.
                 if mode == "watching" and progress_value <= 0:
                     progress_value = MIN_WATCHING_PROGRESS
@@ -1200,8 +1204,8 @@ class StremioClient:
                         watched_time_to_record,
                     )
 
+                # state["watched"] is Stremio's watched-episodes bitfield, not a time: leave it.
                 state["lastWatched"] = now
-                state["watched"] = now
                 current_times_watched = int(state.get("timesWatched", 0))
                 is_already_flagged_watched = int(state.get("flaggedWatched", 0)) == 1
                 state["flaggedWatched"] = 1
