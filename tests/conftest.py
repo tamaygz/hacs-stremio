@@ -1,18 +1,4 @@
-"""Pytest fixtures and configuration for Stremio integration tests.
-
-IMPORTANT: Tests must be run on Linux/macOS/WSL2 or in a devcontainer.
-
-The pytest-homeassistant-custom-component package uses pytest-socket to block
-network calls, but this conflicts with Windows' ProactorEventLoop which needs
-sockets for internal operations (socket.socketpair() for self-pipe).
-
-To run tests on Windows, use one of these options:
-1. Use WSL2 (Windows Subsystem for Linux)
-2. Use a Docker devcontainer
-3. Run tests in GitHub Actions (Linux)
-
-See docs/testing.md for more details.
-"""
+"""Pytest fixtures and configuration for Stremio integration tests."""
 
 from __future__ import annotations
 
@@ -27,29 +13,24 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.stremio.const import DOMAIN
 
-# Skip all tests on Windows with a helpful message
-# Also prevent loading of pytest-homeassistant-custom-component on Windows
-# as it requires fcntl (Unix-only module)
+# Import fixtures from pytest-homeassistant-custom-component
+pytest_plugins = "pytest_homeassistant_custom_component"
+
 if sys.platform == "win32":
+    # On Windows, socket.socketpair() (used by every asyncio event loop) is a
+    # loopback TCP pair, which pytest-socket blocks. Let only socketpair use the
+    # real socket class; all other sockets stay blocked.
+    _real_socket = socket.socket
+    _real_socketpair = socket.socketpair
 
-    def pytest_collection_modifyitems(config, items):
-        """Skip all tests on Windows due to pytest-socket incompatibility."""
-        skip_windows = pytest.mark.skip(
-            reason="Tests cannot run on Windows due to pytest-socket blocking "
-            "socket.socketpair() required by asyncio ProactorEventLoop and "
-            "missing fcntl module (Unix-only). "
-            "Please run tests on Linux/macOS/WSL2 or in a devcontainer."
-        )
-        for item in items:
-            item.add_marker(skip_windows)
+    def _socketpair(*args, **kwargs):
+        guarded, socket.socket = socket.socket, _real_socket
+        try:
+            return _real_socketpair(*args, **kwargs)
+        finally:
+            socket.socket = guarded
 
-    # Don't load pytest-homeassistant-custom-component on Windows
-    # as it will fail to import due to missing fcntl module
-    pytest_plugins = []
-else:
-    # Import fixtures from pytest-homeassistant-custom-component
-    # These provide properly mocked HomeAssistant instances that work with pytest-socket
-    pytest_plugins = "pytest_homeassistant_custom_component"
+    socket.socketpair = _socketpair
 
 # ============================================================================
 # Mock Data
@@ -274,9 +255,6 @@ def mock_coordinator(mock_stremio_client):
 @pytest.fixture
 def mock_config_entry(hass: HomeAssistant):
     """Create a mock config entry."""
-    if sys.platform == "win32":
-        pytest.skip("Skipping on Windows - pytest-homeassistant-custom-component not available")
-    
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     entry = MockConfigEntry(
@@ -306,9 +284,6 @@ def mock_hass(hass: HomeAssistant):
     This fixture wraps the 'hass' fixture from pytest-homeassistant-custom-component
     and adds additional mock data structures needed by the Stremio integration tests.
     """
-    if sys.platform == "win32":
-        pytest.skip("Skipping on Windows - pytest-homeassistant-custom-component not available")
-    
     hass.data = hass.data if hass.data else {}
     return hass
 

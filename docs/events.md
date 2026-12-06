@@ -89,13 +89,13 @@ automation:
 
 ### stremio_new_episodes_detected
 
-Fired when series in your continue watching list have new episodes available. This is detected when the most recent episode number increases for a series you've been watching.
+Fired when your progress in a series moves to a later episode (e.g. you started the next episode). It compares each series' current season/episode in continue watching with the previous poll. Despite the event name, it does **not** detect newly released episodes; use the `stremio.get_upcoming_episodes` service for air dates.
 
 **Event Data:**
 | Field | Type | Description |
 |-------|------|-------------|
-| `series_count` | int | Number of series with new episodes |
-| `series` | array | List of series with new episodes |
+| `series_count` | int | Number of series whose progress moved to a later episode |
+| `series` | array | List of series whose progress moved to a later episode |
 
 **Series Item Fields:**
 | Field | Type | Description |
@@ -104,22 +104,22 @@ Fired when series in your continue watching list have new episodes available. Th
 | `title` | string | Title of the series |
 | `previous_season` | int | Previously tracked season number |
 | `previous_episode` | int | Previously tracked episode number |
-| `new_season` | int | New season number |
-| `new_episode` | int | New episode number |
-| `episode_title` | string | Title of the new episode (if available) |
+| `new_season` | int | Season the user is now on |
+| `new_episode` | int | Episode the user is now on |
+| `episode_title` | string | Title of the episode the user is now on (if available) |
 | `poster` | string | URL of the series poster |
 
 **Example Automation:**
 ```yaml
 automation:
-  - alias: "New Episode Alert"
+  - alias: "Episode Progress Log"
     trigger:
       - platform: event
         event_type: stremio_new_episodes_detected
     action:
       - service: notify.mobile_app_your_phone
         data:
-          title: "📺 New Episodes Available!"
+          title: "📺 Moved on to the next episode"
           message: >
             {% set series = trigger.event.data.series %}
             {% for show in series %}
@@ -234,7 +234,7 @@ automation:
 
 - **Playback events** are detected during each coordinator update (default: every 30 seconds)
 - **Library events** are detected when the library count changes
-- **New episodes events** are detected when the episode number increases for tracked series
+- **New episodes events** fire when your progress in a series moves to a later episode (not when new episodes are released)
 - **Resume available events** fire on every update when resumable content exists
 - Events are not real-time due to API polling limitations
 
@@ -260,10 +260,10 @@ event_data:
 
 ## Common Automation Patterns
 
-### Pattern 1: New Episode Notification with Rich Media
+### Pattern 1: Episode Progress Notification with Rich Media
 ```yaml
 automation:
-  - alias: "Rich New Episode Notification"
+  - alias: "Rich Episode Progress Notification"
     trigger:
       - platform: event
         event_type: stremio_new_episodes_detected
@@ -273,8 +273,8 @@ automation:
           sequence:
             - service: notify.mobile_app_your_phone
               data:
-                title: "New Episode: {{ repeat.item.title }}"
-                message: "S{{ '%02d' % repeat.item.new_season }}E{{ '%02d' % repeat.item.new_episode }}{% if repeat.item.episode_title %} - {{ repeat.item.episode_title }}{% endif %}"
+                title: "Now watching: {{ repeat.item.title }}"
+                message: "Moved on to S{{ '%02d' % repeat.item.new_season }}E{{ '%02d' % repeat.item.new_episode }}{% if repeat.item.episode_title %} - {{ repeat.item.episode_title }}{% endif %}"
                 data:
                   image: "{{ repeat.item.poster }}"
 ```

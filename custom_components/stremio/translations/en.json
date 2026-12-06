@@ -85,10 +85,136 @@
       }
     }
   },
+  "exceptions": {
+    "no_integration": {
+      "message": "No Stremio integration configured."
+    },
+    "missing_season_episode": {
+      "message": "Season and episode are required for series."
+    },
+    "no_data_available": {
+      "message": "Coordinator data not available."
+    },
+    "no_media_for_handover": {
+      "message": "No media_id provided and nothing currently watching."
+    },
+    "no_stream_url": {
+      "message": "Could not determine stream URL."
+    },
+    "invalid_config_entry": {
+      "message": "No Stremio config entry found: {config_entry_id}."
+    }
+  },
   "services": {
     "play_media": {
       "name": "Play media",
       "description": "Request to play media (use handover service for playback)"
+    },
+    "set_currently_watching": {
+      "name": "Set Currently Watching",
+      "description": "Set a media item as currently watching in Stremio.",
+      "fields": {
+        "media_id": {
+          "name": "Media ID",
+          "description": "The IMDb ID of the media item."
+        },
+        "media_type": {
+          "name": "Media Type",
+          "description": "Type of media (movie or series)."
+        },
+        "season": {
+          "name": "Season",
+          "description": "Season number (required for series)."
+        },
+        "episode": {
+          "name": "Episode",
+          "description": "Episode number (required for series)."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "Current progress in seconds."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Total duration in seconds."
+        },
+        "fallback_to_watched": {
+          "name": "Fallback to Watched",
+          "description": "Mark as watched if setting currently watching fails."
+        },
+        "config_entry_id": {
+          "name": "Config Entry ID",
+          "description": "Optional Stremio config entry ID to target in multi-entry setups."
+        }
+      }
+    },
+    "update_watch_progress": {
+      "name": "Update Watch Progress",
+      "description": "Update watch progress for a media item or episode.",
+      "fields": {
+        "media_id": {
+          "name": "Media ID",
+          "description": "The IMDb ID of the media item."
+        },
+        "media_type": {
+          "name": "Media Type",
+          "description": "Type of media (movie or series)."
+        },
+        "season": {
+          "name": "Season",
+          "description": "Season number (required for series)."
+        },
+        "episode": {
+          "name": "Episode",
+          "description": "Episode number (required for series)."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "Current progress in seconds."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Total duration in seconds."
+        },
+        "config_entry_id": {
+          "name": "Config Entry ID",
+          "description": "Optional Stremio config entry ID to target in multi-entry setups."
+        }
+      }
+    },
+    "mark_watched": {
+      "name": "Mark Watched",
+      "description": "Mark a media item or episode as watched.",
+      "fields": {
+        "media_id": {
+          "name": "Media ID",
+          "description": "The IMDB ID of the media item."
+        },
+        "media_type": {
+          "name": "Media Type",
+          "description": "Type of media (movie or series)."
+        },
+        "season": {
+          "name": "Season",
+          "description": "Season number (required for series)."
+        },
+        "episode": {
+          "name": "Episode",
+          "description": "Episode number (required for series)."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "Current progress in seconds."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Total duration in seconds."
+        },
+        "config_entry_id": {
+          "name": "Config Entry ID",
+          "description": "Optional Stremio config entry ID to target in multi-entry setups."
+        }
+      }
     }
   },
   "options": {
@@ -98,7 +224,6 @@
         "description": "Configure update intervals, polling behavior, streaming preferences, and Apple TV handover settings.",
         "data": {
           "player_scan_interval": "Player state update interval (seconds)",
-          "library_scan_interval": "Library sync interval (seconds)",
           "polling_gate_entities": "Polling gate entities",
           "enable_apple_tv_handover": "Enable Apple TV handover",
           "handover_method": "Handover method",
@@ -112,7 +237,6 @@
         },
         "data_description": {
           "player_scan_interval": "How often to check for player state changes (10-300 seconds)",
-          "library_scan_interval": "How often to sync library data (60-3600 seconds)",
           "polling_gate_entities": "Select media players or other entities that control polling. When all selected entities are off/idle, polling is reduced to once per 24 hours. Leave empty to always poll at normal intervals.",
           "enable_apple_tv_handover": "Allow sending content to Apple TV",
           "handover_method": "Method to use: 'auto' or 'airplay' (recommended), 'direct' (may work for HLS). Note: VLC does NOT work on tvOS!",

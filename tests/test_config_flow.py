@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 
 from custom_components.stremio.config_flow import ConfigFlow, OptionsFlowHandler
-from custom_components.stremio.const import CONF_AUTH_KEY, DOMAIN
+from custom_components.stremio.const import DOMAIN
 
 from .conftest import MOCK_CONFIG_ENTRY, MOCK_USER_DATA
 
@@ -54,7 +54,7 @@ async def test_form_user_step_success(hass: HomeAssistant):
 
     assert result["type"] == FlowResultType.CREATE_ENTRY  # type: ignore[index]
     assert result["title"] == MOCK_CONFIG_ENTRY[CONF_EMAIL]  # type: ignore[index]
-    assert CONF_AUTH_KEY in result["data"]  # type: ignore[index]
+    assert "auth_key" not in result["data"]  # type: ignore[index]
     assert result["data"][CONF_EMAIL] == MOCK_CONFIG_ENTRY[CONF_EMAIL]  # type: ignore[index]
 
 
@@ -175,7 +175,6 @@ async def test_options_flow_update(hass: HomeAssistant, mock_config_entry):
 
     new_options = {
         "player_scan_interval": 60,
-        "library_scan_interval": 600,
         "enable_apple_tv_handover": False,  # Disable to avoid Apple TV discovery
         "handover_method": "direct",  # Use direct instead of airplay
         "show_copy_url": True,
@@ -222,7 +221,6 @@ async def test_options_flow_reset_addon_order(hass: HomeAssistant, mock_config_e
 
     new_options = {
         "player_scan_interval": 30,
-        "library_scan_interval": 300,
         "enable_apple_tv_handover": False,
         "handover_method": "auto",
         "show_copy_url": True,

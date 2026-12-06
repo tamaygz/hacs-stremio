@@ -11,11 +11,11 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.stremio.const import (
     DEFAULT_PLAYER_SCAN_INTERVAL,
-    DEFAULT_LIBRARY_SCAN_INTERVAL,
 )
 from custom_components.stremio.coordinator import StremioDataUpdateCoordinator
 from custom_components.stremio.stremio_client import (
     StremioAuthError,
+    StremioClient,
     StremioConnectionError,
 )
 
@@ -32,8 +32,9 @@ def mock_stremio_client_for_coordinator():
     """Create a mock Stremio API client for coordinator tests."""
     client = AsyncMock()
     client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    client.async_get_library = AsyncMock(return_value=MOCK_LIBRARY_ITEMS)
-    client.async_get_continue_watching = AsyncMock(return_value=MOCK_CONTINUE_WATCHING)
+    client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(MOCK_LIBRARY_ITEMS, MOCK_CONTINUE_WATCHING)
+    )
     return client
 
 
@@ -104,9 +105,7 @@ async def test_coordinator_fetch_data_auth_failure(
         side_effect=StremioAuthError("Invalid credentials")
     )
 
-    # Ensure the config entry has the async_start_reauth method as a mock
-    if not hasattr(mock_config_entry, "async_start_reauth"):
-        mock_config_entry.async_start_reauth = MagicMock()
+    mock_config_entry.async_start_reauth = MagicMock()
 
     coordinator = StremioDataUpdateCoordinator(
         hass=hass,
@@ -115,16 +114,13 @@ async def test_coordinator_fetch_data_auth_failure(
     )
 
     # Verify entry is set
-    assert coordinator.entry is not None
-    assert coordinator.entry == mock_config_entry
+    assert coordinator.config_entry is not None
+    assert coordinator.config_entry == mock_config_entry
 
     # Call update which should raise and trigger reauth
-    try:
+    with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
-        assert False, "Should have raised UpdateFailed"
-    except UpdateFailed:
-        # Expected - test passed
-        pass
+    mock_config_entry.async_start_reauth.assert_called_once_with(hass)
 
 
 @pytest.mark.asyncio
@@ -144,7 +140,7 @@ async def test_coordinator_library_sync(
 
     # Verify library was fetched
     assert library_count == len(MOCK_LIBRARY_ITEMS)
-    mock_stremio_client_for_coordinator.async_get_library.assert_called_once()
+    mock_stremio_client_for_coordinator.async_get_library_and_continue_watching.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -154,18 +150,20 @@ async def test_coordinator_current_watching_detection(
     """Test current watching detection logic."""
     mock_client = AsyncMock()
     mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    mock_client.async_get_library = AsyncMock(return_value=[])
-    mock_client.async_get_continue_watching = AsyncMock(
-        return_value=[
-            {
-                "title": "Test Movie",
-                "type": "movie",
-                "progress": 1800,  # 30 minutes
-                "duration": 7200,  # 2 hours
-                "imdb_id": "tt1234567",
-                "watched_at": "2024-01-01T12:00:00Z",
-            }
-        ]
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            [],
+            [
+                {
+                    "title": "Test Movie",
+                    "type": "movie",
+                    "progress": 1800,  # 30 minutes
+                    "duration": 7200,  # 2 hours
+                    "imdb_id": "tt1234567",
+                    "watched_at": "2024-01-01T12:00:00Z",
+                }
+            ],
+        )
     )
 
     coordinator = StremioDataUpdateCoordinator(
@@ -189,20 +187,22 @@ async def test_coordinator_enriches_last_watched_without_current_watching(
     """Test series enrichment when there is no active current_watching item."""
     mock_client = AsyncMock()
     mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    mock_client.async_get_library = AsyncMock(return_value=[])
-    mock_client.async_get_continue_watching = AsyncMock(
-        return_value=[
-            {
-                "title": "Breaking Bad",
-                "type": "series",
-                "progress": 3600,
-                "duration": 3600,
-                "season": 1,
-                "episode": 2,
-                "imdb_id": "tt0903747",
-                "watched_at": "2024-01-01T12:00:00Z",
-            }
-        ]
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            [],
+            [
+                {
+                    "title": "Breaking Bad",
+                    "type": "series",
+                    "progress": 3600,
+                    "duration": 3600,
+                    "season": 1,
+                    "episode": 2,
+                    "imdb_id": "tt0903747",
+                    "watched_at": "2024-01-01T12:00:00Z",
+                }
+            ],
+        )
     )
     mock_client.async_get_series_metadata = AsyncMock(
         return_value={
@@ -238,30 +238,30 @@ async def test_coordinator_filters_malformed_library_and_continue_watching_items
     """Test malformed API entries are filtered before downstream use."""
     mock_client = AsyncMock()
     mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    mock_client.async_get_library = AsyncMock(
-        return_value=[
-            None,
-            {
-                "title": "The Shawshank Redemption",
-                "type": "movie",
-                "imdb_id": "tt0111161",
-            },
-        ]
-    )
-    mock_client.async_get_continue_watching = AsyncMock(
-        return_value=[
-            None,
-            {
-                "title": "Breaking Bad",
-                "type": "series",
-                "progress": 1200,
-                "duration": 3600,
-                "season": 1,
-                "episode": 1,
-                "imdb_id": "tt0903747",
-                "watched_at": "2024-01-01T12:00:00Z",
-            },
-        ]
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            [
+                None,
+                {
+                    "title": "The Shawshank Redemption",
+                    "type": "movie",
+                    "imdb_id": "tt0111161",
+                },
+            ],
+            [
+                None,
+                {
+                    "title": "Breaking Bad",
+                    "type": "series",
+                    "progress": 1200,
+                    "duration": 3600,
+                    "season": 1,
+                    "episode": 1,
+                    "imdb_id": "tt0903747",
+                    "watched_at": "2024-01-01T12:00:00Z",
+                },
+            ],
+        )
     )
     mock_client.async_get_series_metadata = AsyncMock(
         return_value={
@@ -289,23 +289,126 @@ async def test_coordinator_filters_malformed_library_and_continue_watching_items
     assert data["current_watching"]["episode_title"] == "Pilot"
 
 
+# Raw datastoreGet items shaped like Stremio's real response (times in ms,
+# lastWatched ISO strings, `watched` a bitfield string, state may be None).
+RAW_DATASTORE_ITEMS = [
+    {
+        "_id": "tt1375666",
+        "name": "Inception",
+        "type": "movie",
+        "removed": False,
+        "state": {
+            "lastWatched": "2024-05-01T21:00:00.000Z",
+            "timeOffset": 3000000,
+            "duration": 8880000,
+            "timeWatched": 3000000,
+            "video_id": "tt1375666",
+            # Sorts above the series' bitfield: catches sorting on `watched`.
+            "watched": "tt1375666:1:eJyLjgUAARUAuQ==",
+        },
+    },
+    {
+        "_id": "tt0903747",
+        "name": "Breaking Bad",
+        "type": "series",
+        "removed": False,
+        "state": {
+            "lastWatched": "2024-05-02T20:00:00.000Z",
+            "timeOffset": 1200000,
+            "duration": 2700000,
+            "timeWatched": 1200000,
+            "video_id": "tt0903747:2:3",
+            "watched": "tt0903747:2:3:5:eJyLjgUAARUAuQ==",
+        },
+    },
+    {
+        "_id": "tt0111161",
+        "name": "No Last Watched",
+        "type": "movie",
+        "removed": False,
+        "state": {"timeOffset": 600000, "duration": 8520000, "timeWatched": 600000},
+    },
+    {"_id": "tt0068646", "name": "No State", "type": "movie", "state": None},
+    {
+        "_id": "tt0133093",
+        "name": "Removed",
+        "type": "movie",
+        "removed": True,
+        "state": {
+            "lastWatched": "2024-05-03T20:00:00.000Z",
+            "timeOffset": 1000000,
+            "duration": 8160000,
+            "timeWatched": 1000000,
+        },
+    },
+]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_end_to_end_raw_library(
+    hass: HomeAssistant, mock_config_entry
+):
+    """Real client processing + real coordinator selection on raw Stremio data."""
+    client = StremioClient("test@example.com", "password")
+    client._auth_key = "test_key"
+
+    response = MagicMock(status=200)
+    response.json = AsyncMock(return_value={"result": RAW_DATASTORE_ITEMS})
+    session = MagicMock()
+    session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+    session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=client, entry=mock_config_entry
+    )
+
+    with patch.object(
+        client, "_get_session", AsyncMock(return_value=session)
+    ), patch.object(
+        client, "async_get_user", AsyncMock(return_value=MOCK_USER_DATA)
+    ), patch.object(
+        client, "async_get_series_metadata", AsyncMock(return_value=None)
+    ):
+        data = await coordinator._async_update_data()
+
+    current = data["current_watching"]
+    assert current["imdb_id"] == "tt0903747"
+    assert (current["season"], current["episode"]) == (2, 3)
+    assert current["time_offset"] == 1200
+    assert current["duration"] == 2700
+    assert current["progress_percent"] == pytest.approx(44.4, abs=0.1)
+    assert data["last_watched"]["imdb_id"] == "tt0903747"
+
+    library_ids = [i["imdb_id"] for i in data["library"]]
+    assert "tt0133093" not in library_ids
+    assert "tt0068646" in library_ids
+    assert data["library_count"] == 4
+    assert [i["imdb_id"] for i in data["continue_watching"]] == [
+        "tt0903747",
+        "tt1375666",
+        "tt0111161",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_coordinator_event_firing(hass: HomeAssistant, mock_config_entry):
     """Test that events are fired on state changes."""
     mock_client = AsyncMock()
     mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    mock_client.async_get_library = AsyncMock(return_value=MOCK_LIBRARY_ITEMS)
-    mock_client.async_get_continue_watching = AsyncMock(
-        return_value=[
-            {
-                "title": "Test Movie",
-                "type": "movie",
-                "progress": 1800,
-                "duration": 7200,
-                "imdb_id": "tt1234567",
-                "watched_at": "2024-01-01T12:00:00Z",
-            }
-        ]
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            MOCK_LIBRARY_ITEMS,
+            [
+                {
+                    "title": "Test Movie",
+                    "type": "movie",
+                    "progress": 1800,
+                    "duration": 7200,
+                    "imdb_id": "tt1234567",
+                    "watched_at": "2024-01-01T12:00:00Z",
+                }
+            ],
+        )
     )
 
     coordinator = StremioDataUpdateCoordinator(
@@ -345,11 +448,10 @@ async def test_coordinator_cache_behavior(
 async def test_coordinator_partial_failure(hass: HomeAssistant, mock_config_entry):
     """Test handling of partial API failures."""
     mock_client = AsyncMock()
-    # User and library succeed
+    # User succeeds
     mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
-    mock_client.async_get_library = AsyncMock(return_value=MOCK_LIBRARY_ITEMS)
-    # Continue watching fails
-    mock_client.async_get_continue_watching = AsyncMock(
+    # Library fetch fails
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
         side_effect=Exception("API Error")
     )
 

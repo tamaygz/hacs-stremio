@@ -39,6 +39,9 @@ STREMIO_ADDON_COLLECTION_URL = f"{STREMIO_API_BASE}/api/addonCollectionGet"
 COLLECTION_LIBRARY_ITEM = "libraryItem"
 COLLECTION_USER = "user"
 
+# Playback state defaults
+MIN_WATCHING_PROGRESS = 1  # ms; ensure items appear in Stremio's continue watching list
+
 
 def _utc_iso_ms_z() -> str:
     return (
@@ -76,10 +79,36 @@ class StremioClient:
         self._owns_session: bool = session is None  # Track if we created the session
         self._last_auth_time: float = 0
         _LOGGER.debug(
-            "StremioClient initialized for user: %s (external_session=%s)",
-            email,
-            session is not None,
+            "StremioClient initialized (external_session=%s)", session is not None
         )
+
+    @staticmethod
+    def _build_video_id(
+        media_id: str, media_type: str, season: int | None, episode: int | None
+    ) -> str:
+        """Build a video_id for Stremio state updates."""
+        if media_type == "series" and season is not None and episode is not None:
+            return f"{media_id}:{season}:{episode}"
+        return media_id
+
+    @staticmethod
+    def _ensure_state_defaults(state: dict[str, Any] | None) -> dict[str, Any]:
+        """Ensure a library item state has all required default fields."""
+        defaults = {
+            "lastWatched": "",
+            "timeWatched": 0,
+            "timeOffset": 0,
+            "overallTimeWatched": 0,
+            "timesWatched": 0,
+            "flaggedWatched": 0,
+            "duration": 0,
+            "video_id": "",
+            "watched": "",
+            "noNotif": False,
+        }
+        if state:
+            defaults.update(state)
+        return defaults
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create aiohttp session."""
@@ -89,6 +118,54 @@ class StremioClient:
             self._owns_session = True  # We created it, so we own it
             _LOGGER.debug("Created new aiohttp session")
         return self._session
+
+    async def _post(
+        self, url: str, payload: dict[str, Any], what: str
+    ) -> dict[str, Any]:
+        """POST to the Stremio API and return the decoded JSON body.
+
+        The single place where HTTP errors are translated into Stremio errors.
+        An authed call that gets a 401 logs in again once and is retried.
+        """
+        try:
+            return await self._post_once(url, payload, what)
+        except StremioAuthError:
+            if "authKey" not in payload:
+                raise  # the login call itself: a 401 means bad credentials
+            _LOGGER.info("Stremio session expired, logging in again (%s)", what)
+            payload = {**payload, "authKey": await self.async_authenticate()}
+            return await self._post_once(url, payload, what)
+
+    async def _post_once(
+        self, url: str, payload: dict[str, Any], what: str
+    ) -> dict[str, Any]:
+        """Send one POST; see _post."""
+        try:
+            session = await self._get_session()
+            async with session.post(url, json=payload) as response:
+                if response.status == 401:
+                    _LOGGER.warning("Authentication expired or invalid (%s)", what)
+                    raise StremioAuthError("Authentication expired or invalid")
+                if response.status != 200:
+                    text = await response.text()
+                    _LOGGER.error(
+                        "Failed to %s (status %d): %s",
+                        what,
+                        response.status,
+                        text[:200],
+                    )
+                    raise StremioConnectionError(
+                        f"Failed to {what} with status {response.status}: {text}"
+                    )
+                return await response.json()
+        except (StremioAuthError, StremioConnectionError):
+            raise
+        except ClientError as err:
+            _LOGGER.error("Connection error (%s): %s", what, err)
+            raise StremioConnectionError(f"Connection failed: {err}") from err
+        except Exception as err:
+            _LOGGER.exception("Failed to %s", what)
+            raise StremioConnectionError(f"Failed to {what}: {err}") from err
 
     @property
     def is_authenticated(self) -> bool:
@@ -108,65 +185,40 @@ class StremioClient:
             StremioAuthError: Authentication failed
             StremioConnectionError: Connection failed
         """
-        _LOGGER.info("Authenticating with Stremio API for user: %s", self._email)
+        _LOGGER.debug("Authenticating with Stremio API")
+
+        # Login to Stremio - matching stremio-api-client login params
+        payload = {
+            "email": self._email,
+            "password": self._password,
+            "facebook": False,
+        }
+
+        _LOGGER.debug("Sending authentication request to %s", STREMIO_AUTH_URL)
 
         try:
-            session = await self._get_session()
+            data = await self._post(STREMIO_AUTH_URL, payload, "authenticate")
+        except StremioAuthError as err:
+            # On login a 401 means bad credentials, not an expired session.
+            raise StremioAuthError("Invalid email or password") from err
 
-            # Login to Stremio - matching stremio-api-client login params
-            payload = {
-                "email": self._email,
-                "password": self._password,
-                "facebook": False,
-            }
+        # Handle different response formats
+        auth_key = data.get("authKey") or data.get("result", {}).get("authKey")
+        user_data = data.get("user") or data.get("result", {})
 
-            _LOGGER.debug("Sending authentication request to %s", STREMIO_AUTH_URL)
+        if not auth_key:
+            _LOGGER.error("No auth key in response: %s", data.keys())
+            raise StremioAuthError("No auth key received in response")
 
-            async with session.post(STREMIO_AUTH_URL, json=payload) as response:
-                _LOGGER.debug("Auth response status: %d", response.status)
+        self._auth_key = auth_key
+        self._user_id = user_data.get("_id")
+        self._last_auth_time = time.time()
 
-                if response.status == 401:
-                    _LOGGER.warning("Authentication failed: Invalid credentials")
-                    raise StremioAuthError("Invalid email or password")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Authentication failed with status %d: %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Authentication failed with status {response.status}: {text}"
-                    )
-
-                data = await response.json()
-
-                # Handle different response formats
-                auth_key = data.get("authKey") or data.get("result", {}).get("authKey")
-                user_data = data.get("user") or data.get("result", {})
-
-                if not auth_key:
-                    _LOGGER.error("No auth key in response: %s", data.keys())
-                    raise StremioAuthError("No auth key received in response")
-
-                self._auth_key = auth_key
-                self._user_id = user_data.get("_id")
-                self._last_auth_time = time.time()
-
-                _LOGGER.info(
-                    "Successfully authenticated with Stremio (user_id: %s)",
-                    self._user_id,
-                )
-                return auth_key
-
-        except StremioAuthError:
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error during authentication: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Unexpected error during authentication")
-            raise StremioConnectionError(f"Authentication error: {err}") from err
+        _LOGGER.info(
+            "Successfully authenticated with Stremio (user_id: %s)",
+            self._user_id,
+        )
+        return auth_key
 
     async def async_close(self) -> None:
         """Close the API client and cleanup resources.
@@ -201,64 +253,85 @@ class StremioClient:
 
         _LOGGER.debug("Fetching user profile from Stremio API")
 
-        try:
-            session = await self._get_session()
-            # Use getUser endpoint - based on Stremio Core API
-            payload = {
-                "authKey": self._auth_key,
-            }
-            _LOGGER.debug("Sending getUser request")
+        # Use getUser endpoint - based on Stremio Core API
+        payload = {
+            "authKey": self._auth_key,
+        }
+        _LOGGER.debug("Sending getUser request")
 
-            async with session.post(
-                f"{STREMIO_API_BASE}/api/getUser", json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning("Authentication expired while fetching user")
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to get user (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to get user with status {response.status}: {text}"
-                    )
+        data = await self._post(f"{STREMIO_API_BASE}/api/getUser", payload, "get user")
+        user_data = data.get("result", {})
 
-                data = await response.json()
-                user_data = data.get("result", {})
+        _LOGGER.debug(
+            "Successfully fetched user profile: %s",
+            (
+                list(user_data.keys())
+                if isinstance(user_data, dict)
+                else type(user_data)
+            ),
+        )
+        return {
+            "email": self._email,
+            "user_id": user_data.get("_id") or self._user_id,
+        }
 
-                _LOGGER.debug(
-                    "Successfully fetched user profile: %s",
-                    (
-                        list(user_data.keys())
-                        if isinstance(user_data, dict)
-                        else type(user_data)
-                    ),
-                )
-                return {
-                    "email": self._email,
-                    "user_id": user_data.get("_id") or self._user_id,
-                    "auth_key": self._auth_key,
-                }
+    async def _async_fetch_raw_library(self, action: str) -> list[Any]:
+        """Fetch all raw library items with one datastoreGet call.
 
-        except StremioAuthError:
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error getting user: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Failed to get user profile")
-            raise StremioConnectionError(f"Failed to get user: {err}") from err
+        Based on Stremio Core: DatastoreCommand::Get { ids: [], all: true }.
+
+        Raises:
+            StremioAuthError: Authentication failed
+            StremioConnectionError: Connection failed
+        """
+        if not self._auth_key:
+            _LOGGER.error("Cannot %s: client not authenticated", action)
+            raise StremioConnectionError("Client not authenticated")
+
+        payload = {
+            "authKey": self._auth_key,
+            "collection": COLLECTION_LIBRARY_ITEM,
+            "all": True,
+            "ids": [],
+        }
+        _LOGGER.debug("Sending datastoreGet request for library items")
+
+        data = await self._post(STREMIO_DATASTORE_GET_URL, payload, action)
+
+        # datastoreGet returns {"result": [item1, item2, ...]} - flat array of items
+        library_items = data.get("result", [])
+        if not isinstance(library_items, list):
+            _LOGGER.warning("Unexpected library response type: %s", type(library_items))
+            library_items = []
+
+        _LOGGER.debug("Fetched %d library items from Stremio", len(library_items))
+        return library_items
+
+    def _continue_watching_from(
+        self, library_items: list[Any], limit: int
+    ) -> list[dict[str, Any]]:
+        """Derive the continue watching list from raw library items."""
+        # Filter items with watch progress (timeWatched > 0)
+        watching = [
+            item
+            for item in library_items
+            if isinstance(item, dict)
+            and ((item.get("state") or {}).get("timeWatched") or 0) > 0
+        ]
+
+        # Sort by most recently watched and limit
+        # lastWatched is an ISO-8601 string; ISO strings sort chronologically as text
+        watching.sort(
+            key=lambda x: (x.get("state") or {}).get("lastWatched") or "",
+            reverse=True,
+        )
+        watching = watching[:limit]
+
+        _LOGGER.debug("Found %d items in continue watching list", len(watching))
+        return self._process_continue_watching(watching)
 
     async def async_get_library(self) -> list[dict[str, Any]]:
         """Fetch user's library items.
-
-        Uses the datastoreGet endpoint with all=true to get all library items.
-        Based on Stremio Core API: https://github.com/Stremio/stremio-core
-
-        DatastoreCommand::Get { ids: [], all: true } fetches all items.
 
         Returns:
             List of library item dictionaries
@@ -267,162 +340,37 @@ class StremioClient:
             StremioAuthError: Authentication failed
             StremioConnectionError: Connection failed
         """
-        if not self._auth_key:
-            _LOGGER.error("Cannot get library: client not authenticated")
-            raise StremioConnectionError("Client not authenticated")
-
-        _LOGGER.debug("Fetching library from Stremio API")
-
-        try:
-            session = await self._get_session()
-            # Use datastoreGet with all=true to fetch full library items
-            # Based on Stremio Core: DatastoreRequest { auth_key, collection, command: Get { ids: [], all: true } }
-            payload = {
-                "authKey": self._auth_key,
-                "collection": COLLECTION_LIBRARY_ITEM,
-                "all": True,
-                "ids": [],
-            }
-            _LOGGER.debug("Sending datastoreGet request for library items")
-
-            async with session.post(
-                STREMIO_DATASTORE_GET_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning("Authentication expired while fetching library")
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to get library (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to get library with status {response.status}: {text}"
-                    )
-
-                data = await response.json()
-                _LOGGER.debug("Library API response keys: %s", list(data.keys()))
-
-                # datastoreGet returns {"result": [item1, item2, ...]} - flat array of items
-                library_items = data.get("result", [])
-
-                # Validate response structure
-                if not isinstance(library_items, list):
-                    _LOGGER.warning(
-                        "Unexpected library response type: %s", type(library_items)
-                    )
-                    library_items = []
-
-                _LOGGER.info(
-                    "Fetched %d library items from Stremio", len(library_items)
-                )
-                if library_items and isinstance(library_items[0], dict):
-                    _LOGGER.debug(
-                        "First library item keys: %s", list(library_items[0].keys())
-                    )
-                return self._process_library_items(library_items)
-
-        except StremioAuthError:
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error getting library: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Failed to get library")
-            raise StremioConnectionError(f"Failed to get library: {err}") from err
+        raw = await self._async_fetch_raw_library("get library")
+        return self._process_library_items(raw)
 
     async def async_get_continue_watching(
         self, limit: int = 100
     ) -> list[dict[str, Any]]:
-        """Get continue watching list.
-
-        Fetches library items and filters to those with active watch progress.
-        Items are sorted by most recently watched.
+        """Get continue watching list, sorted by most recently watched.
 
         Args:
             limit: Maximum items to return (default 100 to match Stremio Web)
-
-        Returns:
-            List of continue watching items
 
         Raises:
             StremioAuthError: Authentication failed
             StremioConnectionError: Connection failed
         """
-        if not self._auth_key:
-            _LOGGER.error("Cannot get continue watching: client not authenticated")
-            raise StremioConnectionError("Client not authenticated")
+        raw = await self._async_fetch_raw_library("get continue watching")
+        return self._continue_watching_from(raw, limit)
 
-        _LOGGER.debug("Fetching continue watching list (limit: %d)", limit)
+    async def async_get_library_and_continue_watching(
+        self, limit: int = 100
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Get library and continue watching from a single library download.
 
-        try:
-            session = await self._get_session()
-            # Use datastoreGet with all=true to fetch full library items
-            payload = {
-                "authKey": self._auth_key,
-                "collection": COLLECTION_LIBRARY_ITEM,
-                "all": True,
-                "ids": [],
-            }
-            _LOGGER.debug("Sending datastoreGet request for continue watching")
-
-            async with session.post(
-                STREMIO_DATASTORE_GET_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning(
-                        "Authentication expired while fetching continue watching"
-                    )
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to get continue watching (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to get continue watching with status {response.status}: {text}"
-                    )
-
-                data = await response.json()
-                library_items = data.get("result", [])
-
-                if not isinstance(library_items, list):
-                    library_items = []
-
-                # Filter items with watch progress (timeWatched > 0)
-                watching = [
-                    item
-                    for item in library_items
-                    if isinstance(item, dict)
-                    and item.get("state", {}).get("timeWatched", 0) > 0
-                ]
-
-                # Sort by most recently watched and limit
-                watching.sort(
-                    key=lambda x: x.get("state", {}).get("lastWatched", 0), reverse=True
-                )
-                watching = watching[:limit]
-
-                _LOGGER.debug(
-                    "Found %d items in continue watching list",
-                    len(watching),
-                )
-                return self._process_continue_watching(watching)
-
-        except StremioAuthError:
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error getting continue watching: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Failed to get continue watching")
-            raise StremioConnectionError(
-                f"Failed to get continue watching: {err}"
-            ) from err
+        Raises:
+            StremioAuthError: Authentication failed
+            StremioConnectionError: Connection failed
+        """
+        raw = await self._async_fetch_raw_library("get library")
+        return self._process_library_items(raw), self._continue_watching_from(
+            raw, limit
+        )
 
     async def async_get_streams(
         self,
@@ -472,7 +420,7 @@ class StremioClient:
             else:
                 video_id = media_id
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Fetching streams for %s (type: %s, video_id: %s)",
                 media_id,
                 media_type,
@@ -501,7 +449,7 @@ class StremioClient:
                 )
 
             if not stream_addons:
-                _LOGGER.info("No stream addons found for %s %s", media_type, media_id)
+                _LOGGER.debug("No stream addons found for %s %s", media_type, media_id)
                 return []
 
             # Query each addon for streams (in parallel)
@@ -520,7 +468,7 @@ class StremioClient:
                     quality_preference,
                 )
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Found %d total streams for %s from %d addons",
                 len(all_streams),
                 video_id,
@@ -906,7 +854,11 @@ class StremioClient:
             stream_url = f"{base_url}/stream/{media_type}/{video_id}.json"
 
             try:
-                _LOGGER.debug("Fetching streams from %s: %s", addon_name, stream_url)
+                _LOGGER.debug(
+                    "Fetching streams from %s (host: %s)",
+                    addon_name,
+                    urllib.parse.urlsplit(stream_url).netloc,
+                )
 
                 async with session.get(
                     stream_url,
@@ -979,8 +931,6 @@ class StremioClient:
         _LOGGER.info("Adding to library: %s (type: %s)", media_id, media_type)
 
         try:
-            session = await self._get_session()
-
             now = (
                 _utc_iso_ms_z()
             )  # convert to iso format (e.g., "2023-10-05T12:34:56.789Z")
@@ -1012,40 +962,22 @@ class StremioClient:
                 f"Sending datastorePut request to add library item: {library_item}"
             )
 
-            async with session.post(
-                STREMIO_DATASTORE_PUT_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning("Authentication expired while adding to library")
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to add to library (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to add to library with status {response.status}: {text}"
-                    )
+            data = await self._post(
+                STREMIO_DATASTORE_PUT_URL, payload, "add to library"
+            )
+            success = data.get("success", False) or data.get("result", {}).get(
+                "success", False
+            )
 
-                data = await response.json()
-                success = data.get("success", False) or data.get("result", {}).get(
-                    "success", False
-                )
+            if success:
+                _LOGGER.info("Successfully added %s to library", media_id)
+            else:
+                _LOGGER.warning("Add to library returned non-success: %s", data)
 
-                if success:
-                    _LOGGER.info("Successfully added %s to library", media_id)
-                else:
-                    _LOGGER.warning("Add to library returned non-success: %s", data)
-
-                return success
+            return success
 
         except (StremioAuthError, StremioConnectionError):
             raise
-        except ClientError as err:
-            _LOGGER.error("Connection error adding to library: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
         except Exception as err:
             _LOGGER.exception("Failed to add to library")
             raise StremioConnectionError(f"Failed to add to library: {err}") from err
@@ -1072,7 +1004,6 @@ class StremioClient:
         _LOGGER.info("Removing from library: %s", media_id)
 
         try:
-            session = await self._get_session()
             current_time = _utc_iso_ms_z()  # convert to iso
             # Find if the item exists in library, otherwise cannot remove
             library_item = await self.async_find_existing_item(media_id)
@@ -1095,48 +1026,237 @@ class StremioClient:
             _LOGGER.debug("Sending datastorePut request to remove library item")
             _LOGGER.debug(f"Changes: {library_item}")
 
-            async with session.post(
-                STREMIO_DATASTORE_PUT_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning(
-                        "Authentication expired while removing from library"
-                    )
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to remove from library (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to remove from library with status {response.status}: {text}"
-                    )
+            data = await self._post(
+                STREMIO_DATASTORE_PUT_URL, payload, "remove from library"
+            )
+            success = data.get("success", False) or data.get("result", {}).get(
+                "success", False
+            )
 
-                data = await response.json()
-                success = data.get("success", False) or data.get("result", {}).get(
-                    "success", False
+            if success:
+                _LOGGER.info("Successfully removed %s from library", media_id)
+            else:
+                _LOGGER.warning(
+                    "Remove from library returned non-success: %s", data
                 )
 
-                if success:
-                    _LOGGER.info("Successfully removed %s from library", media_id)
-                else:
-                    _LOGGER.warning(
-                        "Remove from library returned non-success: %s", data
-                    )
-
-                return success
+            return success
 
         except (StremioAuthError, StremioConnectionError):
             raise
-        except ClientError as err:
-            _LOGGER.error("Connection error removing from library: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
         except Exception as err:
             _LOGGER.exception("Failed to remove from library")
             raise StremioConnectionError(
                 f"Failed to remove from library: {err}"
+            ) from err
+
+    async def async_set_currently_watching(
+        self,
+        media_id: str,
+        media_type: str = "movie",
+        season: int | None = None,
+        episode: int | None = None,
+        progress: int | None = None,
+        duration: int | None = None,
+    ) -> bool:
+        """Set an item as currently watching in Stremio."""
+        return await self._async_update_playback_state(
+            media_id=media_id,
+            media_type=media_type,
+            season=season,
+            episode=episode,
+            progress=progress,
+            duration=duration,
+            mode="watching",
+        )
+
+    async def async_update_watch_progress(
+        self,
+        media_id: str,
+        media_type: str = "movie",
+        season: int | None = None,
+        episode: int | None = None,
+        progress: int | None = None,
+        duration: int | None = None,
+    ) -> bool:
+        """Update watch progress for an item."""
+        return await self._async_update_playback_state(
+            media_id=media_id,
+            media_type=media_type,
+            season=season,
+            episode=episode,
+            progress=progress,
+            duration=duration,
+            mode="progress",
+        )
+
+    async def async_mark_watched(
+        self,
+        media_id: str,
+        media_type: str = "movie",
+        season: int | None = None,
+        episode: int | None = None,
+        progress: int | None = None,
+        duration: int | None = None,
+    ) -> bool:
+        """Mark an item as watched in Stremio."""
+        return await self._async_update_playback_state(
+            media_id=media_id,
+            media_type=media_type,
+            season=season,
+            episode=episode,
+            progress=progress,
+            duration=duration,
+            mode="watched",
+        )
+
+    async def _async_update_playback_state(
+        self,
+        media_id: str,
+        media_type: str,
+        season: int | None,
+        episode: int | None,
+        progress: int | None,
+        duration: int | None,
+        mode: str,
+    ) -> bool:
+        """Update playback state for a library item via datastorePut."""
+        if not self._auth_key:
+            _LOGGER.error("Cannot update playback state: client not authenticated")
+            raise StremioConnectionError("Client not authenticated")
+
+        if media_type == "series" and (season is None or episode is None):
+            _LOGGER.error("Season and episode are required for series playback updates")
+            raise ValueError(
+                "Season and episode are required for series playback updates"
+            )
+
+        _LOGGER.info(
+            "Updating playback state for %s (%s): mode=%s, progress=%s, duration=%s",
+            media_id,
+            media_type,
+            mode,
+            progress,
+            duration,
+        )
+
+        try:
+            now = _utc_iso_ms_z()
+
+            library_item = await self.async_find_existing_item(media_id)
+            if library_item is None or not isinstance(library_item, dict):
+                _LOGGER.warning(
+                    "Cannot update playback state: item %s not found in library",
+                    media_id,
+                )
+                return False
+
+            library_item["removed"] = False
+            library_item["_mtime"] = now
+
+            state = self._ensure_state_defaults(library_item.get("state"))
+            previous_video_id = state.get("video_id")
+            state["video_id"] = self._build_video_id(
+                media_id, media_type, season, episode
+            )
+
+            # Stremio stores times in milliseconds; callers pass seconds.
+            progress_value = int(progress or 0) * 1000
+            duration_value = int(duration or 0) * 1000
+            # Defensive clamp for direct client calls outside service schema validation.
+            if progress_value < 0:
+                progress_value = 0
+            if duration_value < 0:
+                duration_value = 0
+
+            if duration is not None:
+                state["duration"] = duration_value
+
+            if mode in ("watching", "progress"):
+                # No progress given for the same video: keep the resume position.
+                if progress is None and state["video_id"] == previous_video_id:
+                    progress_value = int(state.get("timeOffset") or 0)
+                # Watching mode requires a minimum progress to show up in continue watching.
+                if mode == "watching" and progress_value <= 0:
+                    progress_value = MIN_WATCHING_PROGRESS
+
+                state["timeOffset"] = progress_value
+                if progress_value > 0:
+                    current_time_watched = int(state.get("timeWatched", 0))
+                    state["timeWatched"] = max(
+                        current_time_watched, progress_value
+                    )
+                state["lastWatched"] = now
+
+                if progress_value > 0:
+                    state["overallTimeWatched"] = max(
+                        int(state.get("overallTimeWatched", 0)), progress_value
+                    )
+            elif mode == "watched":
+                watched_time_to_record = progress_value
+                if duration_value > 0 and watched_time_to_record < duration_value:
+                    watched_time_to_record = duration_value
+                if watched_time_to_record > 0:
+                    state["timeWatched"] = watched_time_to_record
+                    state["timeOffset"] = duration_value or watched_time_to_record
+                    state["overallTimeWatched"] = max(
+                        int(state.get("overallTimeWatched", 0)),
+                        watched_time_to_record,
+                    )
+
+                # state["watched"] is Stremio's watched-episodes bitfield, not a time: leave it.
+                state["lastWatched"] = now
+                current_times_watched = int(state.get("timesWatched", 0))
+                is_already_flagged_watched = int(state.get("flaggedWatched", 0)) == 1
+                state["flaggedWatched"] = 1
+                if not is_already_flagged_watched:
+                    state["timesWatched"] = max(1, current_times_watched + 1)
+                else:
+                    state["timesWatched"] = max(1, current_times_watched)
+            else:
+                _LOGGER.error("Unknown playback update mode: %s", mode)
+                raise StremioConnectionError(f"Unknown playback update mode: {mode}")
+
+            library_item["state"] = state
+
+            payload = {
+                "authKey": self._auth_key,
+                "collection": COLLECTION_LIBRARY_ITEM,
+                "changes": [library_item],
+            }
+
+            _LOGGER.debug(
+                "Sending datastorePut request for playback update (%s): %s",
+                mode,
+                library_item,
+            )
+
+            data = await self._post(
+                STREMIO_DATASTORE_PUT_URL, payload, "update playback state"
+            )
+            success = data.get("success", False) or data.get("result", {}).get(
+                "success", False
+            )
+
+            if success:
+                _LOGGER.info(
+                    "Successfully updated playback state for %s (%s)",
+                    media_id,
+                    mode,
+                )
+            else:
+                _LOGGER.warning(
+                    "Playback update returned non-success: %s", data
+                )
+
+            return success
+
+        except (StremioAuthError, StremioConnectionError):
+            raise
+        except Exception as err:
+            _LOGGER.exception("Failed to update playback state")
+            raise StremioConnectionError(
+                f"Failed to update playback state: {err}"
             ) from err
 
     def _process_library_items(
@@ -1171,6 +1291,25 @@ class StremioClient:
                 # Parse ID (format: type:id, e.g., "movie:tt1234567")
                 imdb_id = _id.split(":", 1)[1] if ":" in _id else _id
 
+                # Extract watch state data
+                state = item.get("state") or {}
+                # Stremio stores times in milliseconds; expose seconds.
+                progress = (
+                    int(state.get("timeOffset", state.get("timeWatched", 0)) or 0)
+                    // 1000
+                )
+                duration = int(state.get("duration", 0) or 0) // 1000
+
+                # Parse season/episode from video_id (format: imdb:season:episode)
+                video_id = state.get("video_id", "")
+                season = None
+                episode = None
+                if ":" in video_id:
+                    parts = video_id.split(":")
+                    if len(parts) >= 3:
+                        season = int(parts[1]) if parts[1].isdigit() else None
+                        episode = int(parts[2]) if parts[2].isdigit() else None
+
                 processed_item = {
                     "id": _id,
                     "imdb_id": imdb_id,
@@ -1181,6 +1320,12 @@ class StremioClient:
                     "genres": item.get("genres", []),
                     "cast": item.get("cast", []),
                     "added_at": item.get("mtime"),
+                    "progress": progress,
+                    "duration": duration,
+                    "season": season,
+                    "episode": episode,
+                    "flagged_watched": state.get("flaggedWatched", 0),
+                    "watched_at": state.get("lastWatched") or None,
                 }
                 items.append(processed_item)
             except (AttributeError, TypeError, KeyError) as err:
@@ -1228,7 +1373,7 @@ class StremioClient:
                 _id = item.get("_id", "")
                 name = item.get("name", "Unknown")
                 item_type = item.get("type", "unknown")
-                state = item.get("state", {})
+                state = item.get("state") or {}
 
                 # Parse ID
                 imdb_id = _id.split(":", 1)[1] if ":" in _id else _id
@@ -1249,13 +1394,17 @@ class StremioClient:
                     "title": name,
                     "type": item_type,
                     "poster": item.get("poster"),
-                    "progress": state.get("timeWatched", 0),
-                    "duration": state.get("duration", 0),
+                    # Stremio stores times in milliseconds; expose seconds.
+                    "progress": int(
+                        state.get("timeOffset", state.get("timeWatched", 0)) or 0
+                    )
+                    // 1000,
+                    "duration": int(state.get("duration", 0) or 0) // 1000,
                     "season": season,
                     "episode": episode,
                     "episode_title": None,  # Will be populated if metadata is fetched
                     "year": item.get("year"),
-                    "watched_at": state.get("lastWatched"),
+                    "watched_at": state.get("lastWatched") or None,
                 }
                 items.append(processed_item)
             except (AttributeError, TypeError, KeyError) as err:
@@ -1332,49 +1481,18 @@ class StremioClient:
 
         _LOGGER.debug("Fetching addon collection from Stremio API")
 
-        try:
-            session = await self._get_session()
+        payload = {
+            "authKey": self._auth_key,
+            "update": True,
+        }
 
-            payload = {
-                "authKey": self._auth_key,
-                "update": True,
-            }
+        data = await self._post(
+            STREMIO_ADDON_COLLECTION_URL, payload, "get addon collection"
+        )
+        addons = data.get("addons", []) or data.get("result", {}).get("addons", [])
 
-            async with session.post(
-                STREMIO_ADDON_COLLECTION_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning("Authentication expired while fetching addons")
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to get addon collection (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to get addon collection with status {response.status}: {text}"
-                    )
-
-                data = await response.json()
-                addons = data.get("addons", []) or data.get("result", {}).get(
-                    "addons", []
-                )
-
-                _LOGGER.info("Fetched %d addons from user's collection", len(addons))
-                return addons
-
-        except (StremioAuthError, StremioConnectionError):
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error getting addon collection: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Failed to get addon collection")
-            raise StremioConnectionError(
-                f"Failed to get addon collection: {err}"
-            ) from err
+        _LOGGER.debug("Fetched %d addons from user's collection", len(addons))
+        return addons
 
     async def async_get_series_metadata(self, media_id: str) -> dict[str, Any] | None:
         """Fetch series metadata including seasons and episodes from Cinemeta.
@@ -1614,7 +1732,7 @@ class StremioClient:
                         )
                         continue
 
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Fetched %d catalog items for %s/%s",
                     len(processed_items),
                     media_type,
@@ -1872,7 +1990,7 @@ class StremioClient:
             # Sort by air date
             upcoming.sort(key=lambda x: x.get("air_date", ""))
 
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Found %d upcoming episodes in next %d days", len(upcoming), days_ahead
             )
             return upcoming
@@ -2025,7 +2143,7 @@ class StremioClient:
                 except Exception as err:
                     _LOGGER.debug("Error fetching popular content: %s", err)
 
-            _LOGGER.info("Generated %d recommendations", len(recommendations[:limit]))
+            _LOGGER.debug("Generated %d recommendations", len(recommendations[:limit]))
             return recommendations[:limit]
 
         except StremioAuthError:
@@ -2163,7 +2281,7 @@ class StremioClient:
             similar.sort(key=lambda x: x.get("similarity_score", 0), reverse=True)
             result = similar[:limit]
 
-            _LOGGER.info("Found %d similar items for %s", len(result), media_id)
+            _LOGGER.debug("Found %d similar items for %s", len(result), media_id)
             return result
 
         except Exception as err:
@@ -2202,27 +2320,11 @@ class StremioClient:
 
             _LOGGER.debug("Sending datastoreGet request for item %s", media_id)
 
-            async with session.post(
-                STREMIO_DATASTORE_GET_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning("Authentication expired while finding item")
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to find item (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to find item with status {response.status}: {text}"
-                    )
-                data = await response.json()
-                result = data.get("result", [])
-                if result:
-                    _LOGGER.info("Found item %s in user's library", media_id)
-                    return result[0]
+            data = await self._post(STREMIO_DATASTORE_GET_URL, payload, "find item")
+            result = data.get("result", [])
+            if result:
+                _LOGGER.debug("Found item %s in user's library", media_id)
+                return result[0]
             # If not found in library, fetch metadata from Cinemeta as fallback and construct item
             _LOGGER.debug("Item %s not found in library, fetching metadata", media_id)
             from .const import CINEMETA_BASE_URL
@@ -2272,7 +2374,7 @@ class StremioClient:
                         "noNotif": False,
                     },
                 }
-                _LOGGER.info("Fetched metadata for item %s from Cinemeta", media_id)
+                _LOGGER.debug("Fetched metadata for item %s from Cinemeta", media_id)
                 _LOGGER.debug("Item data: %s", item)
                 return item
         except (StremioAuthError, StremioConnectionError):
@@ -2291,50 +2393,22 @@ class StremioClient:
         Returns:
             Dictionary of the found item, or None if not found
         """
-        try:
-            session = await self._get_session()
-            payload = {
-                "authKey": self._auth_key,
-                "collection": COLLECTION_LIBRARY_ITEM,
-                "ids": [media_id],
-                "all": False,
-            }
-            _LOGGER.debug("Sending datastoreGet request for existing item %s", media_id)
-            async with session.post(
-                STREMIO_DATASTORE_GET_URL, json=payload
-            ) as response:
-                if response.status == 401:
-                    _LOGGER.warning(
-                        "Authentication expired while finding existing item"
-                    )
-                    raise StremioAuthError("Authentication expired or invalid")
-                if response.status != 200:
-                    text = await response.text()
-                    _LOGGER.error(
-                        "Failed to find existing item (status %d): %s",
-                        response.status,
-                        text[:200],
-                    )
-                    raise StremioConnectionError(
-                        f"Failed to find existing item with status {response.status}: {text}"
-                    )
-                data = await response.json()
-                result = data.get("result", [])
-                if result:
-                    _LOGGER.info("Found existing item %s in user's library", media_id)
-                    return result[0]
-                _LOGGER.debug("Existing item %s not found in library", media_id)
-                return None
-        except (StremioAuthError, StremioConnectionError):
-            raise
-        except ClientError as err:
-            _LOGGER.error("Connection error finding existing item: %s", err)
-            raise StremioConnectionError(f"Connection failed: {err}") from err
-        except Exception as err:
-            _LOGGER.exception("Failed to find existing item %s", media_id)
-            raise StremioConnectionError(
-                f"Failed to find existing item: {err}"
-            ) from err
+        payload = {
+            "authKey": self._auth_key,
+            "collection": COLLECTION_LIBRARY_ITEM,
+            "ids": [media_id],
+            "all": False,
+        }
+        _LOGGER.debug("Sending datastoreGet request for existing item %s", media_id)
+        data = await self._post(
+            STREMIO_DATASTORE_GET_URL, payload, "find existing item"
+        )
+        result = data.get("result", [])
+        if result:
+            _LOGGER.debug("Found existing item %s in user's library", media_id)
+            return result[0]
+        _LOGGER.debug("Existing item %s not found in library", media_id)
+        return None
 
 
 class StremioAuthError(HomeAssistantError):

@@ -35,6 +35,13 @@ search_library:
           min: 1
           max: 50
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_streams:
   name: Get Streams
@@ -42,7 +49,7 @@ get_streams:
   fields:
     media_id:
       name: Media ID
-      description: The IMDB ID or Stremio ID of the media item.
+      description: The IMDb ID or Stremio ID of the media item.
       required: true
       example: "tt0903747"
       selector:
@@ -77,6 +84,13 @@ get_streams:
           min: 1
           max: 100
           mode: box
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_series_metadata:
   name: Get Series Metadata
@@ -84,9 +98,16 @@ get_series_metadata:
   fields:
     media_id:
       name: Media ID
-      description: The IMDB ID of the TV series.
+      description: The IMDb ID of the TV series.
       required: true
       example: "tt0944947"
+      selector:
+        text:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
       selector:
         text:
 
@@ -96,7 +117,7 @@ add_to_library:
   fields:
     media_id:
       name: Media ID
-      description: The IMDB ID of the media item to add.
+      description: The IMDb ID of the media item to add.
       required: true
       example: "tt0903747"
       selector:
@@ -111,6 +132,13 @@ add_to_library:
           options:
             - "movie"
             - "series"
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 remove_from_library:
   name: Remove from Library
@@ -118,16 +146,30 @@ remove_from_library:
   fields:
     media_id:
       name: Media ID
-      description: The IMDB ID of the media item to remove.
+      description: The IMDb ID of the media item to remove.
       required: true
       example: "tt0903747"
+      selector:
+        text:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
       selector:
         text:
 
 refresh_library:
   name: Refresh Library
   description: Force a refresh of the Stremio library data.
-  fields: {}
+  fields:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 handover_to_apple_tv:
   name: Handover to Apple TV
@@ -144,7 +186,7 @@ handover_to_apple_tv:
           integration: apple_tv
     media_id:
       name: Media ID
-      description: The IMDB ID of the media to play. If not provided, uses current watching.
+      description: The IMDb ID of the media to play. If not provided, uses current watching.
       required: false
       example: "tt0903747"
       selector:
@@ -156,6 +198,36 @@ handover_to_apple_tv:
       example: "https://example.com/stream.m3u8"
       selector:
         text:
+    media_type:
+      name: Media Type
+      description: Type of media for media_id (movie or series). Defaults to movie.
+      required: false
+      example: "series"
+      selector:
+        select:
+          options:
+            - "movie"
+            - "series"
+    season:
+      name: Season
+      description: Season number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    episode:
+      name: Episode
+      description: Episode number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
     method:
       name: Handover Method
       description: >-
@@ -174,6 +246,227 @@ handover_to_apple_tv:
             - "airplay"
             - "direct"
             - "vlc"
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
+
+set_currently_watching:
+  name: Set Currently Watching
+  description: Set a media item as currently watching in Stremio, optionally updating progress.
+  fields:
+    media_id:
+      name: Media ID
+      description: The IMDb ID of the media item.
+      required: true
+      example: "tt0903747"
+      selector:
+        text:
+    media_type:
+      name: Media Type
+      description: Type of media (movie or series).
+      required: true
+      example: "series"
+      selector:
+        select:
+          options:
+            - "movie"
+            - "series"
+    season:
+      name: Season
+      description: Season number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    episode:
+      name: Episode
+      description: Episode number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    progress:
+      name: Progress
+      description: Current progress in seconds.
+      required: false
+      example: 120
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    duration:
+      name: Duration
+      description: Total duration in seconds.
+      required: false
+      example: 3600
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    fallback_to_watched:
+      name: Fallback to Watched
+      description: Mark as watched if setting currently watching fails.
+      required: false
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
+
+update_watch_progress:
+  name: Update Watch Progress
+  description: Update watch progress for a media item or episode.
+  fields:
+    media_id:
+      name: Media ID
+      description: The IMDb ID of the media item.
+      required: true
+      example: "tt0903747"
+      selector:
+        text:
+    media_type:
+      name: Media Type
+      description: Type of media (movie or series).
+      required: true
+      example: "series"
+      selector:
+        select:
+          options:
+            - "movie"
+            - "series"
+    season:
+      name: Season
+      description: Season number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    episode:
+      name: Episode
+      description: Episode number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    progress:
+      name: Progress
+      description: Current progress in seconds.
+      required: true
+      example: 120
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    duration:
+      name: Duration
+      description: Total duration in seconds.
+      required: false
+      example: 3600
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
+
+mark_watched:
+  name: Mark Watched
+  description: Mark a media item or episode as watched.
+  fields:
+    media_id:
+      name: Media ID
+      description: The IMDb ID of the media item.
+      required: true
+      example: "tt0903747"
+      selector:
+        text:
+    media_type:
+      name: Media Type
+      description: Type of media (movie or series).
+      required: true
+      example: "series"
+      selector:
+        select:
+          options:
+            - "movie"
+            - "series"
+    season:
+      name: Season
+      description: Season number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    episode:
+      name: Episode
+      description: Episode number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    progress:
+      name: Progress
+      description: Current progress in seconds.
+      required: false
+      example: 120
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    duration:
+      name: Duration
+      description: Total duration in seconds.
+      required: false
+      example: 3600
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 browse_catalog:
   name: Browse Catalog
@@ -251,6 +544,13 @@ browse_catalog:
           min: 1
           max: 100
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 search_catalog:
   name: Search Catalog
@@ -296,6 +596,13 @@ search_catalog:
           min: 1
           max: 100
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_upcoming_episodes:
   name: Get Upcoming Episodes
@@ -312,6 +619,13 @@ get_upcoming_episodes:
           min: 1
           max: 30
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_recommendations:
   name: Get Recommendations
@@ -338,6 +652,13 @@ get_recommendations:
           min: 1
           max: 50
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_similar_content:
   name: Get Similar Content
@@ -345,7 +666,7 @@ get_similar_content:
   fields:
     media_id:
       name: Media ID
-      description: The IMDB ID of the media item to find similar content for.
+      description: The IMDb ID of the media item to find similar content for.
       required: true
       example: "tt0903747"
       selector:
@@ -361,8 +682,22 @@ get_similar_content:
           min: 1
           max: 30
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_addons:
   name: Get Addons
   description: Retrieve the list of configured Stremio addons with their details including capabilities, supported types, and catalogs.
-  fields: {}
+  fields:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:

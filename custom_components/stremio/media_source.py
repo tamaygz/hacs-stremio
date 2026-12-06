@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.components.media_player import BrowseError, MediaClass, MediaType
 from homeassistant.components.media_source import (
@@ -81,7 +82,7 @@ class StremioMediaSource(MediaSource):
         # Handle copyurl: identifiers - these fire an event, not play media
         if identifier.startswith("copyurl:"):
             stream_url = identifier[8:]  # Remove "copyurl:" prefix
-            _LOGGER.info("Stream URL copied: %s", stream_url)
+            _LOGGER.debug("Stream URL copied (host: %s)", urlsplit(stream_url).netloc)
             self.hass.bus.async_fire(
                 "stremio_stream_url",
                 {"url": stream_url, "action": "copy"},
@@ -183,7 +184,10 @@ class StremioMediaSource(MediaSource):
             # Handle copyurl: identifiers - fire event with URL for clipboard
             if identifier.startswith("copyurl:"):
                 stream_url = identifier[8:]  # Remove "copyurl:" prefix
-                _LOGGER.info("Stream URL requested for copy: %s", stream_url)
+                _LOGGER.debug(
+                    "Stream URL requested for copy (host: %s)",
+                    urlsplit(stream_url).netloc,
+                )
                 # Fire an event with the URL so automations/frontend can handle it
                 self.hass.bus.async_fire(
                     "stremio_stream_url",

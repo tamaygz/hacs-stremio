@@ -1,7 +1,6 @@
 """Constants for the Stremio integration."""
 
 import json
-from datetime import timedelta
 from pathlib import Path
 from typing import Final
 
@@ -24,15 +23,8 @@ JSMODULES: Final[list[dict[str, str]]] = [
     },
 ]
 
-# Update intervals
-DEFAULT_SCAN_INTERVAL: Final = timedelta(seconds=30)
-LIBRARY_SCAN_INTERVAL: Final = timedelta(minutes=5)
-CATALOG_SCAN_INTERVAL: Final = timedelta(hours=6)  # Catalogs change less frequently
-
 # Configuration
-CONF_AUTH_KEY: Final = "auth_key"
 CONF_PLAYER_SCAN_INTERVAL: Final = "player_scan_interval"
-CONF_LIBRARY_SCAN_INTERVAL: Final = "library_scan_interval"
 CONF_ENABLE_APPLE_TV_HANDOVER: Final = "enable_apple_tv_handover"
 CONF_HANDOVER_METHOD: Final = "handover_method"
 CONF_APPLE_TV_DEVICE: Final = "apple_tv_device"
@@ -48,7 +40,6 @@ CONF_RESET_ADDON_ORDER: Final = "reset_addon_order"
 
 # Options defaults
 DEFAULT_PLAYER_SCAN_INTERVAL: Final = 30  # seconds
-DEFAULT_LIBRARY_SCAN_INTERVAL: Final = 300  # seconds (5 minutes)
 DEFAULT_CONTINUE_WATCHING_LIMIT: Final = 100  # Max items in continue watching list
 DEFAULT_ENABLE_APPLE_TV_HANDOVER: Final = False
 DEFAULT_HANDOVER_METHOD: Final = "auto"
@@ -170,6 +161,9 @@ SERVICE_ADD_TO_LIBRARY: Final = "add_to_library"
 SERVICE_REMOVE_FROM_LIBRARY: Final = "remove_from_library"
 SERVICE_REFRESH_LIBRARY: Final = "refresh_library"
 SERVICE_HANDOVER_TO_APPLE_TV: Final = "handover_to_apple_tv"
+SERVICE_SET_CURRENTLY_WATCHING: Final = "set_currently_watching"
+SERVICE_UPDATE_WATCH_PROGRESS: Final = "update_watch_progress"
+SERVICE_MARK_WATCHED: Final = "mark_watched"
 SERVICE_BROWSE_CATALOG: Final = "browse_catalog"
 SERVICE_SEARCH_CATALOG: Final = "search_catalog"
 SERVICE_GET_UPCOMING_EPISODES: Final = "get_upcoming_episodes"

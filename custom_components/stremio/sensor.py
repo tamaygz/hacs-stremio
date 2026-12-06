@@ -108,6 +108,8 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
                     "imdb_id": item.get("imdb_id"),
                     "id": item.get("id"),
                     "year": item.get("year"),
+                    "progress": item.get("progress", 0),
+                    "duration": item.get("duration", 0),
                     "progress_percent": (
                         round(
                             (item.get("progress", 0) / item.get("duration", 1)) * 100, 1
@@ -115,6 +117,9 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
                         if item.get("duration", 0) > 0
                         else 0
                     ),
+                    "season": item.get("season"),
+                    "episode": item.get("episode"),
+                    "flagged_watched": item.get("flagged_watched", 0),
                 }
                 for item in data.get("library", [])
             ]
@@ -202,6 +207,8 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
                     "imdb_id": item.get("imdb_id"),
                     "id": item.get("id"),
                     "year": item.get("year"),
+                    "progress": item.get("progress", 0),
+                    "duration": item.get("duration", 0),
                     "progress_percent": (
                         round(
                             (item.get("progress", 0) / item.get("duration", 1)) * 100, 1
@@ -209,6 +216,10 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
                         if item.get("duration", 0) > 0
                         else 0
                     ),
+                    "season": item.get("season"),
+                    "episode": item.get("episode"),
+                    "total_seasons": item.get("total_seasons"),
+                    "episode_title": item.get("episode_title"),
                 }
                 for item in data.get("continue_watching", [])
             ]
@@ -245,6 +256,8 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
     """Representation of a Stremio sensor."""
 
     entity_description: StremioSensorEntityDescription
+    # Full library lists exceed the recorder's 16 KB attribute limit; cards read them live.
+    _unrecorded_attributes = frozenset({"items"})
 
     def __init__(
         self,
@@ -283,7 +296,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
 
         # Log sensor data for debugging
         if self.entity_description.key in ["library_count", "continue_watching_count"]:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Sensor %s: value=%s, previous=%s, coordinator_data_keys=%s",
                 self.entity_description.key,
                 current_value,
@@ -291,7 +304,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 list(self.coordinator.data.keys()) if self.coordinator.data else "None",
             )
             if self.entity_description.key == "library_count" and self.coordinator.data:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor library_count: library items in coordinator data: %d",
                     len(self.coordinator.data.get("library", [])),
                 )
@@ -299,7 +312,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 self.entity_description.key == "continue_watching_count"
                 and self.coordinator.data
             ):
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor continue_watching_count: items in coordinator data: %d",
                     len(self.coordinator.data.get("continue_watching", [])),
                 )
@@ -325,7 +338,7 @@ class StremioSensor(CoordinatorEntity[StremioDataUpdateCoordinator], SensorEntit
                 "library_count",
                 "continue_watching_count",
             ]:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Sensor %s: attributes items count: %d",
                     self.entity_description.key,
                     len(attrs.get("items", [])) if isinstance(attrs, dict) else 0,

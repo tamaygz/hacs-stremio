@@ -20,11 +20,9 @@ from .const import (
     CONF_APPLE_TV_DEVICE,
     CONF_APPLE_TV_ENTITY_ID,
     CONF_APPLE_TV_IDENTIFIER,
-    CONF_AUTH_KEY,
     CONF_DEFAULT_CATALOG_SOURCE,
     CONF_ENABLE_APPLE_TV_HANDOVER,
     CONF_HANDOVER_METHOD,
-    CONF_LIBRARY_SCAN_INTERVAL,
     CONF_PLAYER_SCAN_INTERVAL,
     CONF_POLLING_GATE_ENTITIES,
     CONF_RESET_ADDON_ORDER,
@@ -36,7 +34,6 @@ from .const import (
     DEFAULT_CATALOG_SOURCE,
     DEFAULT_ENABLE_APPLE_TV_HANDOVER,
     DEFAULT_HANDOVER_METHOD,
-    DEFAULT_LIBRARY_SCAN_INTERVAL,
     DEFAULT_PLAYER_SCAN_INTERVAL,
     DEFAULT_POLLING_GATE_ENTITIES,
     DEFAULT_SHOW_COPY_URL,
@@ -92,7 +89,6 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
 
         return {
             "title": user["email"],
-            CONF_AUTH_KEY: auth_key,
             CONF_EMAIL: email,
         }
 
@@ -146,7 +142,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
                 return self.async_create_entry(
                     title=info["title"],
                     data={
-                        CONF_AUTH_KEY: info[CONF_AUTH_KEY],
                         CONF_EMAIL: info[CONF_EMAIL],
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
                     },
@@ -314,12 +309,6 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                             CONF_PLAYER_SCAN_INTERVAL, DEFAULT_PLAYER_SCAN_INTERVAL
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=10, max=300)),
-                    vol.Optional(
-                        CONF_LIBRARY_SCAN_INTERVAL,
-                        default=self._config_entry.options.get(
-                            CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
-                        ),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=60, max=3600)),
                     vol.Optional(
                         CONF_POLLING_GATE_ENTITIES,
                         default=self._config_entry.options.get(

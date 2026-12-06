@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.resources import ResourceStorageCollection
@@ -42,20 +41,6 @@ class JSModuleRegistration:
         """
         self.hass = hass
 
-    def _refresh_lovelace_data(self) -> Any:
-        """Re-read the lovelace data object from hass.data.
-
-        Called immediately before any read or write operation so that
-        late-initialisation cases (lovelace populated after __init__)
-        are always reflected.
-        """
-        return self.hass.data.get("lovelace")
-
-    @property
-    def _lovelace(self) -> Any:
-        """Return the lovelace data object from hass.data."""
-        return self._refresh_lovelace_data()
-
     @property
     def lovelace_resources(self) -> ResourceStorageCollection | None:
         """Get the Lovelace resources collection.
@@ -63,7 +48,7 @@ class JSModuleRegistration:
         Returns:
             ResourceStorageCollection or None if not available
         """
-        lovelace = self._lovelace
+        lovelace = self.hass.data.get("lovelace")
         if lovelace is None:
             _LOGGER.debug("Lovelace data is None (hass.data['lovelace'] not set)")
             return None
@@ -101,7 +86,7 @@ class JSModuleRegistration:
         Returns:
             'storage', 'yaml', or None if not available
         """
-        lovelace = self._lovelace
+        lovelace = self.hass.data.get("lovelace")
         if lovelace is None:
             return None
 

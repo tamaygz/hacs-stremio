@@ -10,7 +10,7 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from custom_components.stremio.const import CONF_AUTH_KEY, DOMAIN
+from custom_components.stremio.const import DOMAIN
 
 
 @pytest.mark.asyncio
@@ -144,12 +144,16 @@ async def test_async_unload_entry(
 
 @pytest.mark.asyncio
 async def test_async_reload_entry(hass: HomeAssistant, mock_config_entry):
-    """Test reloading config entry."""
+    """Test an options update is applied to the coordinator without a reload."""
     from custom_components.stremio import async_reload_entry
+
+    coordinator = MagicMock()
+    hass.data[DOMAIN] = {mock_config_entry.entry_id: {"coordinator": coordinator}}
 
     with patch.object(
         hass.config_entries, "async_reload", new_callable=AsyncMock
     ) as mock_reload:
         await async_reload_entry(hass, mock_config_entry)
 
-        mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+        coordinator.update_options.assert_called_once_with(mock_config_entry)
+        mock_reload.assert_not_called()

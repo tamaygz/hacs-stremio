@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -351,7 +352,9 @@ class StremioMediaPlayer(
         # Case 1: Direct HTTP(S) URL
         if media_id.startswith(("http://", "https://")):
             stream_url = media_id
-            _LOGGER.debug("Direct stream URL provided: %s", stream_url[:100])
+            _LOGGER.debug(
+                "Direct stream URL provided (host: %s)", urlsplit(stream_url).netloc
+            )
             # For direct URLs, we have minimal info
             media_info = {"stream_url": stream_url}
 
@@ -616,8 +619,8 @@ class StremioMediaPlayer(
             media_info["stream_addon"] = selected_stream.get("addon")
 
             _LOGGER.debug(
-                "Resolved stream: url=%s, title=%s, media_info=%s",
-                stream_url[:100] if stream_url else None,
+                "Resolved stream: host=%s, title=%s, media_info=%s",
+                urlsplit(stream_url).netloc if stream_url else None,
                 stream_title,
                 {k: v for k, v in media_info.items() if k != "poster"},
             )

@@ -6,6 +6,7 @@ import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -63,7 +64,6 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             logic that requires hass or async operations is deferred to _async_setup().
         """
         self.client = client
-        self._entry_param = entry  # Store temporarily
         self._previous_watching: dict[str, Any] | None = None
         self._previous_library_count: int = 0
         self._previous_series_episodes: dict[str, tuple[int, int]] = (
@@ -90,12 +90,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=self._configured_scan_interval),
         )
-
-        # Set entry after parent init to avoid it being overwritten
-        self.entry = self._entry_param
 
     def _normalize_media_items(
         self, items: Any, label: str
@@ -122,18 +120,6 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         return valid_items
-
-    @property
-    def config_entry(self):
-        """Return the config entry associated with this coordinator."""
-        return self.entry
-
-    @config_entry.setter
-    def config_entry(self, value):
-        """Set the config entry (for Home Assistant compatibility)."""
-        # Home Assistant may try to set this during initialization
-        # We store it as self.entry instead
-        self.entry = value
 
     async def _async_setup(self) -> None:
         """Set up the coordinator.
@@ -319,7 +305,8 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._current_stream_url = stream_url
         _LOGGER.debug(
-            "Current stream URL set to: %s", stream_url[:100] if stream_url else None
+            "Current stream host set to: %s",
+            urlsplit(stream_url).netloc if stream_url else None,
         )
 
         # Update the data if we have current_watching
@@ -587,31 +574,24 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             user = await self._async_fetch_with_retry(
                 self.client.async_get_user, "user profile"
             )
-            _LOGGER.info(
-                "Coordinator: Fetched user profile: %s",
-                user.get("email") if user else "None",
-            )
+            _LOGGER.debug("Coordinator: Fetched user profile")
 
-            # Fetch library items with retry
-            library = await self._async_fetch_with_retry(
-                self.client.async_get_library, "library"
+            # Fetch library and continue watching with one download, with retry
+            library, continue_watching = await self._async_fetch_with_retry(
+                lambda: self.client.async_get_library_and_continue_watching(
+                    limit=DEFAULT_CONTINUE_WATCHING_LIMIT
+                ),
+                "library",
             )
             library = self._normalize_media_items(library, "library")
-            _LOGGER.info("Coordinator: Fetched library items count: %d", len(library))
+            _LOGGER.debug("Coordinator: Fetched library items count: %d", len(library))
             if library:
                 _LOGGER.debug("Coordinator: First library item: %s", library[0])
 
-            # Fetch continue watching with retry
-            continue_watching = await self._async_fetch_with_retry(
-                lambda: self.client.async_get_continue_watching(
-                    limit=DEFAULT_CONTINUE_WATCHING_LIMIT
-                ),
-                "continue watching",
-            )
             continue_watching = self._normalize_media_items(
                 continue_watching, "continue watching"
             )
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Coordinator: Fetched continue watching count: %d",
                 len(continue_watching),
             )
@@ -633,10 +613,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Determine current and last watched
             if continue_watching:
-                # Sort by watched_at if available (numeric timestamp, 0 as default)
+                # Sort by watched_at (ISO-8601 string, "" when missing)
                 sorted_watching = sorted(
                     continue_watching,
-                    key=lambda x: x.get("watched_at") or 0,
+                    key=lambda x: x.get("watched_at") or "",
                     reverse=True,
                 )
 
@@ -702,7 +682,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Authentication error - trigger reauth
             self._consecutive_failures += 1
             _LOGGER.error("Authentication failed: %s", err)
-            self.entry.async_start_reauth(self.hass)
+            self.config_entry.async_start_reauth(self.hass)
             raise UpdateFailed(f"Authentication failed: {err}") from err
 
         except StremioConnectionError as err:
@@ -799,7 +779,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
 
-        # Check for new episodes in series the user is watching
+        # Check for series where the user moved on to a later episode
         self._check_for_new_episodes(continue_watching)
 
         # Fire resume_available event if there's resumable content
@@ -812,10 +792,11 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._previous_library_count = library_count
 
     def _check_for_new_episodes(self, continue_watching: list[dict[str, Any]]) -> None:
-        """Check for new episodes in series and fire event if detected.
+        """Fire EVENT_NEW_EPISODES when progress in a series moves to a later episode.
 
-        This detects when a series the user has been watching has new episodes
-        available that they haven't seen yet.
+        Compares each series' current (season, episode) in continue watching with
+        the previous poll, so it fires when the user starts the next episode.
+        It does not detect newly released episodes.
 
         Args:
             continue_watching: List of continue watching items
@@ -840,7 +821,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if imdb_id in self._previous_series_episodes:
                 prev_season, prev_episode = self._previous_series_episodes[imdb_id]
 
-                # New episode detected if season or episode increased
+                # Progress moved on if season or episode increased
                 if season > prev_season or (
                     season == prev_season and episode > prev_episode
                 ):
@@ -857,7 +838,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         }
                     )
                     _LOGGER.debug(
-                        "New episode detected for %s: S%02dE%02d -> S%02dE%02d",
+                        "Episode progress moved for %s: S%02dE%02d -> S%02dE%02d",
                         item.get("title"),
                         prev_season,
                         prev_episode,
@@ -868,10 +849,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Update tracking
         self._previous_series_episodes = current_series_episodes
 
-        # Fire event if new episodes were detected
+        # Fire event if any series moved to a later episode
         if new_episodes_detected:
             _LOGGER.info(
-                "Firing new episodes detected event for %d series",
+                "Firing episode progress event for %d series",
                 len(new_episodes_detected),
             )
             self.hass.bus.async_fire(

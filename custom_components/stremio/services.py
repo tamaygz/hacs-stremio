@@ -25,7 +25,6 @@ from .const import (
     DEFAULT_STREAM_QUALITY_PREFERENCE,
     DOMAIN,
     EVENT_NEW_CONTENT,
-    EVENT_PLAYBACK_STARTED,
     SERVICE_ADD_TO_LIBRARY,
     SERVICE_BROWSE_CATALOG,
     SERVICE_GET_ADDONS,
@@ -35,12 +34,16 @@ from .const import (
     SERVICE_GET_STREAMS,
     SERVICE_GET_UPCOMING_EPISODES,
     SERVICE_HANDOVER_TO_APPLE_TV,
+    SERVICE_MARK_WATCHED,
     SERVICE_REFRESH_LIBRARY,
     SERVICE_REMOVE_FROM_LIBRARY,
+    SERVICE_SET_CURRENTLY_WATCHING,
     SERVICE_SEARCH_CATALOG,
     SERVICE_SEARCH_LIBRARY,
+    SERVICE_UPDATE_WATCH_PROGRESS,
 )
 from .coordinator import StremioDataUpdateCoordinator
+from .playback_helpers import async_update_playback_state_after_handover
 from .stremio_client import StremioClient, StremioConnectionError
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,9 +63,16 @@ ATTR_GENRE = "genre"
 ATTR_SKIP = "skip"
 ATTR_CATALOG_TYPE = "catalog_type"
 ATTR_DAYS_AHEAD = "days_ahead"
+ATTR_PROGRESS = "progress"
+ATTR_DURATION = "duration"
+ATTR_FALLBACK_TO_WATCHED = "fallback_to_watched"
+ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 
 # Service schemas
-SEARCH_LIBRARY_SCHEMA = vol.Schema(
+# Every service may target a specific Stremio account; omitted -> first entry.
+ENTRY_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string})
+
+SEARCH_LIBRARY_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_QUERY): cv.string,
         vol.Optional(ATTR_SEARCH_TYPE, default="all"): vol.In(
@@ -74,7 +84,7 @@ SEARCH_LIBRARY_SCHEMA = vol.Schema(
     }
 )
 
-GET_STREAMS_SCHEMA = vol.Schema(
+GET_STREAMS_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
         vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
@@ -83,35 +93,65 @@ GET_STREAMS_SCHEMA = vol.Schema(
     }
 )
 
-GET_SERIES_METADATA_SCHEMA = vol.Schema(
+GET_SERIES_METADATA_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
     }
 )
 
-ADD_TO_LIBRARY_SCHEMA = vol.Schema(
+ADD_TO_LIBRARY_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
         vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
     }
 )
 
-REMOVE_FROM_LIBRARY_SCHEMA = vol.Schema(
+REMOVE_FROM_LIBRARY_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
     }
 )
 
-HANDOVER_SCHEMA = vol.Schema(
+HANDOVER_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_DEVICE_ID): cv.entity_id,
         vol.Optional(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_STREAM_URL): cv.string,
         vol.Optional(ATTR_METHOD): vol.In(["auto", "airplay", "vlc", "direct"]),
+        vol.Optional(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
+        vol.Optional(ATTR_SEASON): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
+        vol.Optional(ATTR_EPISODE): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
     }
 )
 
-BROWSE_CATALOG_SCHEMA = vol.Schema(
+_SECONDS = vol.All(vol.Coerce(int), vol.Range(min=0))  # type: ignore[arg-type]
+
+PLAYBACK_SCHEMA = ENTRY_SCHEMA.extend(
+    {
+        vol.Required(ATTR_MEDIA_ID): cv.string,
+        vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
+        vol.Optional(ATTR_SEASON): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
+        vol.Optional(ATTR_EPISODE): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
+        vol.Optional(ATTR_PROGRESS): _SECONDS,
+        vol.Optional(ATTR_DURATION): _SECONDS,
+    }
+)
+SET_CURRENTLY_WATCHING_SCHEMA = PLAYBACK_SCHEMA.extend(
+    {vol.Optional(ATTR_FALLBACK_TO_WATCHED, default=False): cv.boolean}
+)
+UPDATE_WATCH_PROGRESS_SCHEMA = PLAYBACK_SCHEMA.extend(
+    {vol.Required(ATTR_PROGRESS): _SECONDS}
+)
+
+BROWSE_CATALOG_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Optional(ATTR_MEDIA_TYPE, default="movie"): vol.In(["movie", "series"]),
         vol.Optional(ATTR_CATALOG_TYPE, default="popular"): vol.In(
@@ -127,7 +167,7 @@ BROWSE_CATALOG_SCHEMA = vol.Schema(
     }
 )
 
-SEARCH_CATALOG_SCHEMA = vol.Schema(
+SEARCH_CATALOG_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_QUERY): cv.string,
         vol.Optional(ATTR_MEDIA_TYPE, default="movie"): vol.In(["movie", "series"]),
@@ -140,7 +180,7 @@ SEARCH_CATALOG_SCHEMA = vol.Schema(
     }
 )
 
-GET_UPCOMING_EPISODES_SCHEMA = vol.Schema(
+GET_UPCOMING_EPISODES_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Optional(ATTR_DAYS_AHEAD, default=7): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=30)  # type: ignore[arg-type]
@@ -148,7 +188,7 @@ GET_UPCOMING_EPISODES_SCHEMA = vol.Schema(
     }
 )
 
-GET_RECOMMENDATIONS_SCHEMA = vol.Schema(
+GET_RECOMMENDATIONS_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Optional(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
         vol.Optional(ATTR_LIMIT, default=20): vol.All(
@@ -157,7 +197,7 @@ GET_RECOMMENDATIONS_SCHEMA = vol.Schema(
     }
 )
 
-GET_SIMILAR_CONTENT_SCHEMA = vol.Schema(
+GET_SIMILAR_CONTENT_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_LIMIT, default=10): vol.All(
@@ -166,23 +206,26 @@ GET_SIMILAR_CONTENT_SCHEMA = vol.Schema(
     }
 )
 
-# Get addons has no required parameters
-GET_ADDONS_SCHEMA = vol.Schema({})
+GET_ADDONS_SCHEMA = ENTRY_SCHEMA
 
 
 def _get_entry_data(
     hass: HomeAssistant,
+    config_entry_id: str | None = None,
 ) -> tuple[StremioDataUpdateCoordinator, StremioClient, str]:
-    """Get coordinator, client, and entry_id from first config entry.
+    """Get coordinator, client, and entry_id from config entry.
 
     Args:
         hass: Home Assistant instance
+        config_entry_id: Optional Stremio config entry ID. If not provided,
+            the first configured entry is used.
 
     Returns:
         Tuple of coordinator, client, and entry_id
 
     Raises:
-        ServiceValidationError: If no Stremio integration configured
+        ServiceValidationError: If no Stremio integration is configured or if
+            a provided config_entry_id does not exist.
     """
     if DOMAIN not in hass.data or not hass.data[DOMAIN]:
         raise ServiceValidationError(
@@ -191,10 +234,29 @@ def _get_entry_data(
             translation_key="no_integration",
         )
 
-    # Get the first entry's data
-    entry_id = next(iter(hass.data[DOMAIN]))
+    entry_id = config_entry_id or next(iter(hass.data[DOMAIN]))
+    if entry_id not in hass.data[DOMAIN]:
+        raise ServiceValidationError(
+            f"No Stremio config entry found: {entry_id}",
+            translation_domain=DOMAIN,
+            translation_key="invalid_config_entry",
+            translation_placeholders={"config_entry_id": entry_id},
+        )
+
     entry_data = hass.data[DOMAIN][entry_id]
     return entry_data["coordinator"], entry_data["client"], entry_id
+
+
+def _validate_series_fields(
+    media_type: str, season: int | None, episode: int | None
+) -> None:
+    """Validate required fields for series items."""
+    if media_type == "series" and (season is None or episode is None):
+        raise ServiceValidationError(
+            "Season and episode are required for series",
+            translation_domain=DOMAIN,
+            translation_key="missing_season_episode",
+        )
 
 
 async def async_setup_services(hass: HomeAssistant) -> None:
@@ -206,7 +268,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_search_library(call: ServiceCall) -> ServiceResponse:  # type: ignore[return-value]
         """Handle search_library service call."""
-        coordinator, _, _ = _get_entry_data(hass)
+        coordinator, _, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         query = call.data[ATTR_QUERY]
         search_type = call.data.get(ATTR_SEARCH_TYPE, "all")
@@ -270,20 +332,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_get_streams(call: ServiceCall) -> ServiceResponse:  # type: ignore[return-value]
         """Handle get_streams service call."""
-        _, client, entry_id = _get_entry_data(hass)
+        _, client, entry_id = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_id = call.data[ATTR_MEDIA_ID]
         media_type = call.data[ATTR_MEDIA_TYPE]
         season = call.data.get(ATTR_SEASON)
         episode = call.data.get(ATTR_EPISODE)
 
-        # Validate series requires season/episode
-        if media_type == "series" and (season is None or episode is None):
-            raise ServiceValidationError(
-                "Season and episode are required for series",
-                translation_domain=DOMAIN,
-                translation_key="missing_season_episode",
-            )
+        _validate_series_fields(media_type, season, episode)
 
         _LOGGER.debug(
             "Getting streams: media_id=%s, type=%s, S%sE%s",
@@ -338,7 +394,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Fetch series metadata including seasons and episodes from Cinemeta.
         Returns structured data for the episode picker UI.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_id = call.data[ATTR_MEDIA_ID]
 
@@ -367,7 +423,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_add_to_library(call: ServiceCall) -> None:
         """Handle add_to_library service call."""
-        coordinator, client, _ = _get_entry_data(hass)
+        coordinator, client, _ = _get_entry_data(
+            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
+        )
 
         media_id = call.data[ATTR_MEDIA_ID]
         media_type = call.data[ATTR_MEDIA_TYPE]
@@ -395,7 +453,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_remove_from_library(call: ServiceCall) -> None:
         """Handle remove_from_library service call."""
-        coordinator, client, _ = _get_entry_data(hass)
+        coordinator, client, _ = _get_entry_data(
+            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
+        )
 
         media_id = call.data[ATTR_MEDIA_ID]
 
@@ -421,7 +481,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_refresh_library(call: ServiceCall) -> None:
         """Handle refresh_library service call."""
-        coordinator, _, _ = _get_entry_data(hass)
+        coordinator, _, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         _LOGGER.info("Refreshing library data")
 
@@ -429,11 +489,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_handover_to_apple_tv(call: ServiceCall) -> None:
         """Handle handover_to_apple_tv service call."""
-        coordinator, client, entry_id = _get_entry_data(hass)
+        coordinator, client, entry_id = _get_entry_data(
+            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
+        )
 
         device_id = call.data[ATTR_DEVICE_ID]
         media_id = call.data.get(ATTR_MEDIA_ID)
         stream_url = call.data.get(ATTR_STREAM_URL)
+        media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")
+        season = call.data.get(ATTR_SEASON)
+        episode = call.data.get(ATTR_EPISODE)
+        if media_id:
+            _validate_series_fields(media_type, season, episode)
 
         # Get configured default method from entry options
         entry = hass.config_entries.async_get_entry(entry_id)
@@ -493,12 +560,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "time_offset": current.get("time_offset", 0),
                 }
             else:
-                media_type = "movie"  # Default assumption
-                season = None
-                episode = None
                 media_info = {
                     "imdb_id": media_id,
                     "type": media_type,
+                    "season": season,
+                    "episode": episode,
                 }
 
             try:
@@ -516,7 +582,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             # Stream URL was provided directly, build minimal media info
             media_info = {
                 "imdb_id": media_id,
-                "type": "movie",  # Default assumption
+                "type": media_type,
+                "season": season,
+                "episode": episode,
             }
 
         if not stream_url:
@@ -563,23 +631,63 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
             # Update the current media on the Stremio device coordinator
             coordinator.set_current_media(media_info, stream_url)
+            await async_update_playback_state_after_handover(
+                client=client,
+                media_id=media_id,
+                media_type=media_info.get("type"),
+                season=media_info.get("season"),
+                episode=media_info.get("episode"),
+                progress=media_info.get("progress"),
+                duration=media_info.get("duration"),
+            )
 
         except HandoverError as err:
             raise HomeAssistantError(f"Handover failed: {err}") from err
 
-        # Fire event
-        hass.bus.async_fire(
-            EVENT_PLAYBACK_STARTED,
-            {
-                "device_id": device_id,
-                "media_id": media_id,
-                "stream_url": stream_url,
-                "method": method,
-            },
-        )
-
+        # Playback events come from the coordinator only; never put stream_url
+        # (may embed debrid API keys) on the event bus.
         # Schedule a refresh after a short delay to allow Stremio's backend to sync
         coordinator.schedule_refresh_after_playback()
+
+    def _playback_handler(client_method: str, action: str):
+        """Build a handler for one of the playback-state services."""
+
+        async def handler(call: ServiceCall) -> None:
+            coordinator, client, _ = _get_entry_data(
+                hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
+            )
+            fields = {
+                "media_id": call.data[ATTR_MEDIA_ID],
+                "media_type": call.data[ATTR_MEDIA_TYPE],
+                "season": call.data.get(ATTR_SEASON),
+                "episode": call.data.get(ATTR_EPISODE),
+                "progress": call.data.get(ATTR_PROGRESS),
+                "duration": call.data.get(ATTR_DURATION),
+            }
+            _validate_series_fields(
+                fields["media_type"], fields["season"], fields["episode"]
+            )
+            _LOGGER.info(
+                "%s: %s (%s) S%sE%s",
+                action,
+                fields["media_id"],
+                fields["media_type"],
+                fields["season"],
+                fields["episode"],
+            )
+
+            try:
+                success = await getattr(client, client_method)(**fields)
+                if not success and call.data.get(ATTR_FALLBACK_TO_WATCHED):
+                    _LOGGER.warning("%s failed; falling back to mark watched", action)
+                    success = await client.async_mark_watched(**fields)
+                if not success:
+                    raise HomeAssistantError(f"Failed to {action}")
+                await coordinator.async_request_refresh()
+            except StremioConnectionError as err:
+                raise HomeAssistantError(f"Failed to {action}: {err}") from err
+
+        return handler
 
     async def handle_browse_catalog(call: ServiceCall) -> ServiceResponse:
         """Handle browse_catalog service call.
@@ -587,7 +695,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Browse the Stremio catalog for popular or new movies/series, optionally filtered by genre.
         Returns a list of catalog items with metadata.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")
         catalog_type = call.data.get(ATTR_CATALOG_TYPE, "popular")
@@ -634,7 +742,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Search the Stremio catalog (Cinemeta) for movies or series by title.
         Returns a list of matching items with metadata.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         query = call.data[ATTR_QUERY]
         media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")
@@ -673,7 +781,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Get air dates for upcoming episodes of series in the user's library.
         Returns a list of upcoming episodes sorted by air date.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         days_ahead = call.data.get(ATTR_DAYS_AHEAD, 7)
 
@@ -697,7 +805,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Get content recommendations based on the user's library.
         Analyzes library genres and preferences to suggest new content.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_type = call.data.get(ATTR_MEDIA_TYPE)
         limit = call.data.get(ATTR_LIMIT, 20)
@@ -725,7 +833,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Get similar movies or shows based on a specific media item.
         Uses genre and metadata matching to find related content.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         media_id = call.data[ATTR_MEDIA_ID]
         limit = call.data.get(ATTR_LIMIT, 10)
@@ -753,7 +861,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         Retrieves the user's configured Stremio addons with their details
         including manifest information, transport URLs, and capabilities.
         """
-        _, client, _ = _get_entry_data(hass)
+        _, client, _ = _get_entry_data(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
 
         _LOGGER.debug("Getting configured addons")
 
@@ -860,6 +968,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_REFRESH_LIBRARY,
         handle_refresh_library,
+        schema=ENTRY_SCHEMA,
     )
 
     hass.services.async_register(
@@ -867,6 +976,27 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_HANDOVER_TO_APPLE_TV,
         handle_handover_to_apple_tv,
         schema=HANDOVER_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CURRENTLY_WATCHING,
+        _playback_handler("async_set_currently_watching", "set currently watching"),
+        schema=SET_CURRENTLY_WATCHING_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_UPDATE_WATCH_PROGRESS,
+        _playback_handler("async_update_watch_progress", "update watch progress"),
+        schema=UPDATE_WATCH_PROGRESS_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_MARK_WATCHED,
+        _playback_handler("async_mark_watched", "mark watched"),
+        schema=PLAYBACK_SCHEMA,
     )
 
     hass.services.async_register(
@@ -931,6 +1061,9 @@ async def async_unload_services(hass: HomeAssistant) -> None:
     hass.services.async_remove(DOMAIN, SERVICE_REMOVE_FROM_LIBRARY)
     hass.services.async_remove(DOMAIN, SERVICE_REFRESH_LIBRARY)
     hass.services.async_remove(DOMAIN, SERVICE_HANDOVER_TO_APPLE_TV)
+    hass.services.async_remove(DOMAIN, SERVICE_SET_CURRENTLY_WATCHING)
+    hass.services.async_remove(DOMAIN, SERVICE_UPDATE_WATCH_PROGRESS)
+    hass.services.async_remove(DOMAIN, SERVICE_MARK_WATCHED)
     hass.services.async_remove(DOMAIN, SERVICE_BROWSE_CATALOG)
     hass.services.async_remove(DOMAIN, SERVICE_GET_UPCOMING_EPISODES)
     hass.services.async_remove(DOMAIN, SERVICE_GET_RECOMMENDATIONS)

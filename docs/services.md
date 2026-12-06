@@ -2,6 +2,8 @@
 
 ## Available Services
 
+Every service accepts an optional `config_entry_id` to target a specific Stremio account; without it, the first configured account is used.
+
 ### stremio.get_streams
 
 Get available stream URLs for a specific content item.
@@ -87,10 +89,12 @@ service: stremio.refresh_library
 Stream content to Apple TV. When successful, the integration automatically triggers a data refresh after 10 seconds to update the continue watching list with any progress updates from Stremio's backend.
 
 **Parameters:**
-- `entity_id` (required): Apple TV media player entity
-- `content_id` (optional): Content ID to play
+- `device_id` (required): Apple TV media player entity
+- `media_id` (optional): IMDb ID to play (defaults to current watching)
 - `stream_url` (optional): Direct stream URL
-- `method` (optional): "auto", "airplay", or "vlc"
+- `media_type` (optional): "movie" (default) or "series"
+- `season` / `episode` (optional): Required when `media_type` is "series"
+- `method` (optional): "auto", "airplay", "direct", or "vlc"
 
 **Refresh Behavior:**
 After a successful handover, the integration waits 10 seconds (to allow Stremio's backend to sync watch progress) and then automatically refreshes the continue watching list and other data from the API.
@@ -99,9 +103,88 @@ After a successful handover, the integration waits 10 seconds (to allow Stremio'
 ```yaml
 service: stremio.handover_to_apple_tv
 data:
-  entity_id: media_player.living_room_apple_tv
-  content_id: "tt1234567"
+  device_id: media_player.living_room_apple_tv
+  media_id: "tt1234567"
   method: "auto"
+```
+
+### stremio.set_currently_watching
+
+Set a media item as currently watching in Stremio, optionally updating progress.
+
+**Parameters:**
+- `media_id` (required): IMDb ID of the media item
+- `media_type` (required): "movie" or "series"
+- `season` / `episode` (required for series): Episode details
+- `progress` (optional): Current progress in seconds
+- `duration` (optional): Total duration in seconds
+- `fallback_to_watched` (optional): Mark watched if setting currently watching fails (default: false)
+- `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
+
+**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+
+**Example:**
+```yaml
+service: stremio.set_currently_watching
+data:
+  media_id: "tt0903747"
+  media_type: "series"
+  season: 1
+  episode: 1
+  progress: 120
+  duration: 3600
+  fallback_to_watched: true
+```
+
+### stremio.update_watch_progress
+
+Update watch progress for a media item or episode.
+
+**Parameters:**
+- `media_id` (required): IMDb ID of the media item
+- `media_type` (required): "movie" or "series"
+- `season` / `episode` (required for series): Episode details
+- `progress` (required): Current progress in seconds
+- `duration` (optional): Total duration in seconds
+- `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
+
+**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+
+**Example:**
+```yaml
+service: stremio.update_watch_progress
+data:
+  media_id: "tt0903747"
+  media_type: "series"
+  season: 1
+  episode: 1
+  progress: 900
+  duration: 3600
+```
+
+### stremio.mark_watched
+
+Mark a media item or episode as watched.
+
+**Parameters:**
+- `media_id` (required): IMDb ID of the media item
+- `media_type` (required): "movie" or "series"
+- `season` / `episode` (required for series): Episode details
+- `progress` (optional): Current progress in seconds
+- `duration` (optional): Total duration in seconds
+- `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
+
+**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+
+**Example:**
+```yaml
+service: stremio.mark_watched
+data:
+  media_id: "tt0903747"
+  media_type: "series"
+  season: 1
+  episode: 1
+  duration: 3600
 ```
 
 ### stremio.browse_catalog
