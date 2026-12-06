@@ -8,9 +8,11 @@ from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from custom_components.stremio.const import (
     DEFAULT_PLAYER_SCAN_INTERVAL,
+    EVENT_RESUME_AVAILABLE,
 )
 from custom_components.stremio.coordinator import StremioDataUpdateCoordinator
 from custom_components.stremio.stremio_client import (
@@ -25,6 +27,9 @@ from tests.conftest import (
     MOCK_CURRENT_MEDIA,
     MOCK_USER_DATA,
 )
+
+# "Currently watching" needs a lastWatched inside the coordinator's window.
+NOW_ISO = dt_util.utcnow().isoformat()
 
 
 @pytest.fixture
@@ -160,7 +165,7 @@ async def test_coordinator_current_watching_detection(
                     "progress": 1800,  # 30 minutes
                     "duration": 7200,  # 2 hours
                     "imdb_id": "tt1234567",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 }
             ],
         )
@@ -178,6 +183,42 @@ async def test_coordinator_current_watching_detection(
     assert data.get("current_watching") is not None
     assert data["current_watching"]["title"] == "Test Movie"
     assert data["current_watching"]["progress_percent"] == 25.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("age", "is_current"), [(timedelta(weeks=3), False), (timedelta(minutes=2), True)]
+)
+async def test_coordinator_current_watching_requires_recent_watch(
+    hass: HomeAssistant, mock_config_entry, age, is_current
+):
+    """An unfinished title only counts as current if watched in the last 10 minutes."""
+    item = {
+        "title": "Test Movie",
+        "type": "movie",
+        "progress": 2880,
+        "duration": 7200,
+        "imdb_id": "tt1234567",
+        "watched_at": (dt_util.utcnow() - age).isoformat(),
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [item])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    resume = []
+    hass.bus.async_listen(EVENT_RESUME_AVAILABLE, resume.append)
+    data = await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert (data["current_watching"] is not None) is is_current
+    assert data["last_watched"]["imdb_id"] == "tt1234567"
+    # Old or not, an unfinished title can still be resumed
+    assert resume and resume[0].data["time_offset"] == 2880
 
 
 @pytest.mark.asyncio
@@ -258,7 +299,7 @@ async def test_coordinator_filters_malformed_library_and_continue_watching_items
                     "season": 1,
                     "episode": 1,
                     "imdb_id": "tt0903747",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 },
             ],
         )
@@ -313,7 +354,7 @@ RAW_DATASTORE_ITEMS = [
         "type": "series",
         "removed": False,
         "state": {
-            "lastWatched": "2024-05-02T20:00:00.000Z",
+            "lastWatched": NOW_ISO,
             "timeOffset": 1200000,
             "duration": 2700000,
             "timeWatched": 1200000,
@@ -405,7 +446,7 @@ async def test_coordinator_event_firing(hass: HomeAssistant, mock_config_entry):
                     "progress": 1800,
                     "duration": 7200,
                     "imdb_id": "tt1234567",
-                    "watched_at": "2024-01-01T12:00:00Z",
+                    "watched_at": NOW_ISO,
                 }
             ],
         )

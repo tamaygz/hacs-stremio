@@ -261,11 +261,12 @@ Stremio API reports playback change
 - Boolean state sensors
 - **Binary Sensors**: is_watching, has_continue_watching, has_new_episodes
 - Simple on/off based on coordinator data
+- `is_watching` - On while something was watched in Stremio in the last 10 minutes
 - `has_new_episodes` - On when any series in continue watching has unwatched episodes
 
 ### `media_player.py`
 - **`StremioMediaPlayer`**: Full media player entity
-- State: playing, paused, idle
+- State: playing, paused, idle (playing while something was watched in Stremio in the last 10 minutes)
 - Attributes: media_title, media_artist, media_image_url, media_duration, media_position
 - Transport controls (if supported)
 

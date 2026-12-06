@@ -18,6 +18,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_PLAYER_SCAN_INTERVAL,
@@ -41,6 +42,9 @@ _LOGGER = logging.getLogger(__name__)
 MAX_RETRIES = 3
 BASE_RETRY_DELAY = 1.0  # seconds
 MAX_RETRY_DELAY = 10.0  # seconds
+
+# shortcut: Stremio updates lastWatched while playing; 10 min idle = stopped. Revisit if Stremio's sync interval is longer.
+CURRENTLY_WATCHING_WINDOW = timedelta(minutes=10)
 
 
 class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -620,7 +624,8 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reverse=True,
                 )
 
-                # Current watching is the most recently watched with progress < 100%
+                # The most recently watched unfinished item can be resumed;
+                # it only counts as current if Stremio saw it recently.
                 for item in sorted_watching:
                     progress = item.get("progress", 0)
                     duration = item.get("duration", 1)
@@ -629,12 +634,19 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
                     if 0 < progress_percent < 95:  # Not finished
-                        data["current_watching"] = {
+                        data["resume_item"] = {
                             **item,
                             "progress_percent": round(progress_percent, 1),
                             "time_offset": progress,
                             "stream_url": self._current_stream_url,
                         }
+                        watched_at = dt_util.parse_datetime(item.get("watched_at") or "")
+                        if (
+                            watched_at
+                            and dt_util.utcnow() - dt_util.as_utc(watched_at)
+                            <= CURRENTLY_WATCHING_WINDOW
+                        ):
+                            data["current_watching"] = data["resume_item"]
                         break
 
                 # Last watched is the most recent item
@@ -876,8 +888,8 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last_watched = data.get("last_watched")
         current_watching = data.get("current_watching")
 
-        # Use current_watching if available (most recent), otherwise last_watched
-        resume_item = current_watching or last_watched
+        # Prefer the most recent unfinished item, however old, then last_watched
+        resume_item = data.get("resume_item") or current_watching or last_watched
 
         if not resume_item:
             return

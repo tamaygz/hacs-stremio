@@ -65,7 +65,7 @@ A comprehensive Home Assistant Custom Component (HACS) integration that connects
 
 | Entity                                      | Description                                |
 | ------------------------------------------- | ------------------------------------------ |
-| `binary_sensor.stremio_is_watching`         | On when media is currently being watched   |
+| `binary_sensor.stremio_is_watching`         | On while something was watched in Stremio in the last 10 minutes |
 | `binary_sensor.stremio_has_continue_watching` | On when there are items to continue watching |
 | `binary_sensor.stremio_has_new_episodes`    | On when any series has unwatched episodes  |
 
