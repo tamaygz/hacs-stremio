@@ -90,6 +90,8 @@ Stream content to Apple TV. When successful, the integration automatically trigg
 - `entity_id` (required): Apple TV media player entity
 - `content_id` (optional): Content ID to play
 - `stream_url` (optional): Direct stream URL
+- `media_type` (optional): "movie" (default) or "series"
+- `season` / `episode` (optional): Required when `media_type` is "series"
 - `method` (optional): "auto", "airplay", or "vlc"
 
 **Refresh Behavior:**

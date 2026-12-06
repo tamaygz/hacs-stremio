@@ -156,6 +156,36 @@ handover_to_apple_tv:
       example: "https://example.com/stream.m3u8"
       selector:
         text:
+    media_type:
+      name: Media Type
+      description: Type of media for media_id (movie or series). Defaults to movie.
+      required: false
+      example: "series"
+      selector:
+        select:
+          options:
+            - "movie"
+            - "series"
+    season:
+      name: Season
+      description: Season number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    episode:
+      name: Episode
+      description: Episode number (required for series).
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
     method:
       name: Handover Method
       description: >-

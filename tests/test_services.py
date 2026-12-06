@@ -384,6 +384,37 @@ class TestHandoverService:
 
             mock_manager.handover.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_handover_series_media_id(self, mock_service_hass, mock_coordinator):
+        """Test handover with a series media_id fetches series streams."""
+        await async_setup_services(mock_service_hass)
+        client = mock_service_hass.data[DOMAIN]["test_entry"]["client"]
+
+        with patch(
+            "custom_components.stremio.services.HandoverManager"
+        ) as mock_handover:
+            mock_manager = MagicMock()
+            mock_manager.handover = AsyncMock(return_value={"success": True})
+            mock_handover.return_value = mock_manager
+
+            await mock_service_hass.services.async_call(
+                DOMAIN,
+                SERVICE_HANDOVER_TO_APPLE_TV,
+                {
+                    "device_id": "media_player.apple_tv",
+                    "media_id": "tt0903747",
+                    "media_type": "series",
+                    "season": 2,
+                    "episode": 3,
+                },
+                blocking=True,
+            )
+
+            client.async_get_streams.assert_called_once_with(
+                media_id="tt0903747", media_type="series", season=2, episode=3
+            )
+            mock_manager.handover.assert_called_once()
+
 
 class TestServiceRegistration:
     """Tests for service registration."""

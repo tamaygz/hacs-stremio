@@ -116,6 +116,13 @@ HANDOVER_SCHEMA = vol.Schema(
         vol.Optional(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_STREAM_URL): cv.string,
         vol.Optional(ATTR_METHOD): vol.In(["auto", "airplay", "vlc", "direct"]),
+        vol.Optional(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
+        vol.Optional(ATTR_SEASON): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
+        vol.Optional(ATTR_EPISODE): vol.All(
+            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
+        ),
     }
 )
 
@@ -520,6 +527,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         device_id = call.data[ATTR_DEVICE_ID]
         media_id = call.data.get(ATTR_MEDIA_ID)
         stream_url = call.data.get(ATTR_STREAM_URL)
+        media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")
+        season = call.data.get(ATTR_SEASON)
+        episode = call.data.get(ATTR_EPISODE)
+        if media_id:
+            _validate_series_fields(media_type, season, episode)
 
         # Get configured default method from entry options
         entry = hass.config_entries.async_get_entry(entry_id)
@@ -579,12 +591,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "time_offset": current.get("time_offset", 0),
                 }
             else:
-                media_type = "movie"  # Default assumption
-                season = None
-                episode = None
                 media_info = {
                     "imdb_id": media_id,
                     "type": media_type,
+                    "season": season,
+                    "episode": episode,
                 }
 
             try:
@@ -602,7 +613,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             # Stream URL was provided directly, build minimal media info
             media_info = {
                 "imdb_id": media_id,
-                "type": "movie",  # Default assumption
+                "type": media_type,
+                "season": season,
+                "episode": episode,
             }
 
         if not stream_url:
