@@ -20,10 +20,11 @@ import logging
 import re
 from enum import Enum
 from typing import Any
-from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+
+from .url_helpers import redact_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,7 +126,7 @@ class HandoverManager:
 
         if "192.168." in url or "10.0." in url or "172.16." in url:
             # Local network - this is fine, just log a debug message
-            _LOGGER.debug("Stream URL is on local network: %s", urlsplit(url).netloc)
+            _LOGGER.debug("Stream URL is on local network: %s", redact_url(url))
 
         return True, None
 
@@ -397,7 +398,7 @@ class HandoverManager:
         _LOGGER.info(
             "Starting AirPlay handover to '%s' (stream host: %s)",
             device_name,
-            urlsplit(stream_url).netloc,
+            redact_url(stream_url),
         )
 
         # Use provided credentials, fall back to stored credentials
@@ -582,7 +583,7 @@ class HandoverManager:
         _LOGGER.info(
             "Starting direct handover to '%s' (stream host: %s)",
             device_entity_id,
-            urlsplit(stream_url).netloc,
+            redact_url(stream_url),
         )
 
         # Validate entity_id format
@@ -611,7 +612,7 @@ class HandoverManager:
                 "Stream format '%s' may not be supported by Apple TV native player. "
                 "Consider using AirPlay method or an HLS/MP4 stream. Host: %s",
                 stream_format.value,
-                urlsplit(stream_url).netloc,
+                redact_url(stream_url),
             )
 
         try:
@@ -647,7 +648,7 @@ class HandoverManager:
                     "Recommendation: Use AirPlay method instead (requires pyatv).\n"
                     "Stream host: %s",
                     stream_format.value,
-                    urlsplit(stream_url).netloc,
+                    redact_url(stream_url),
                 )
                 raise HandoverError(
                     f"Direct handover failed: Apple TV returned HTTP 500. "

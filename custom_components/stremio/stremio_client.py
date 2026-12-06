@@ -24,6 +24,8 @@ import aiohttp
 from aiohttp import ClientError, ClientTimeout
 from homeassistant.exceptions import HomeAssistantError
 
+from .url_helpers import redact_url
+
 _LOGGER = logging.getLogger(__name__)
 
 # Stremio API endpoints - based on official stremio-api-client
@@ -858,7 +860,7 @@ class StremioClient:
                 _LOGGER.debug(
                     "Fetching streams from %s (host: %s)",
                     addon_name,
-                    urllib.parse.urlsplit(stream_url).netloc,
+                    redact_url(stream_url),
                 )
 
                 async with session.get(

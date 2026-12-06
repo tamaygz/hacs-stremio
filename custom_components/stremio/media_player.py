@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import urlsplit
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -34,6 +33,7 @@ from .coordinator import StremioDataUpdateCoordinator
 from .entity_helpers import get_device_info
 from .media_source import StremioMediaSource
 from .stremio_client import StremioClient, StremioConnectionError
+from .url_helpers import redact_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -353,7 +353,7 @@ class StremioMediaPlayer(
         if media_id.startswith(("http://", "https://")):
             stream_url = media_id
             _LOGGER.debug(
-                "Direct stream URL provided (host: %s)", urlsplit(stream_url).netloc
+                "Direct stream URL provided (host: %s)", redact_url(stream_url)
             )
             # For direct URLs, we have minimal info
             media_info = {"stream_url": stream_url}
@@ -620,7 +620,7 @@ class StremioMediaPlayer(
 
             _LOGGER.debug(
                 "Resolved stream: host=%s, title=%s, media_info=%s",
-                urlsplit(stream_url).netloc if stream_url else None,
+                redact_url(stream_url),
                 stream_title,
                 {k: v for k, v in media_info.items() if k != "poster"},
             )

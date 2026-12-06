@@ -6,7 +6,6 @@ import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -35,6 +34,7 @@ from .const import (
     POLLING_GATE_IDLE_INTERVAL,
 )
 from .stremio_client import StremioAuthError, StremioClient, StremioConnectionError
+from .url_helpers import redact_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -312,7 +312,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._current_stream_url = stream_url
         _LOGGER.debug(
             "Current stream host set to: %s",
-            urlsplit(stream_url).netloc if stream_url else None,
+            redact_url(stream_url),
         )
 
         # Update the data if we have current_watching
