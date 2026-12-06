@@ -426,6 +426,7 @@ class TestContinueWatchingSort:
                 "type": "series",
                 "state": {
                     "timeWatched": 100000,
+                    "timeOffset": 100000,
                     "lastWatched": "2024-01-01T00:00:00.000Z",
                     "watched": "tt0903747:1:5:5:eJyrVkrLzEktUrJS",
                 },
@@ -434,7 +435,7 @@ class TestContinueWatchingSort:
                 "_id": "tt0000001",
                 "name": "No Timestamp",
                 "type": "movie",
-                "state": {"timeWatched": 50000},
+                "state": {"timeWatched": 50000, "timeOffset": 50000},
             },
             {
                 "_id": "tt0000002",
@@ -442,6 +443,7 @@ class TestContinueWatchingSort:
                 "type": "movie",
                 "state": {
                     "timeWatched": 10000,
+                    "timeOffset": 10000,
                     "lastWatched": "2024-06-01T00:00:00.000Z",
                 },
             },
@@ -463,6 +465,25 @@ class TestContinueWatchingSort:
         ]
         assert result[1]["watched_at"] == "2024-01-01T00:00:00.000Z"
         assert result[2]["watched_at"] is None
+
+    def test_membership_follows_stremio_rule(self):
+        """In iff timeOffset > 0 and (not removed or temp)."""
+        client = StremioClient("test@example.com", "password")
+        raw_items = [
+            {
+                "_id": "tt0000001",
+                "state": {"timeOffset": 0, "timeWatched": 5000, "flaggedWatched": 1},
+            },
+            {
+                "_id": "tt0000002",
+                "removed": True,
+                "temp": True,
+                "state": {"timeOffset": 5000},
+            },
+            {"_id": "tt0000003", "removed": True, "state": {"timeOffset": 5000}},
+        ]
+        result = client._continue_watching_from(raw_items, 10)
+        assert [item["imdb_id"] for item in result] == ["tt0000002"]
 
 
 class TestMillisecondConversion:

@@ -311,12 +311,13 @@ class StremioClient:
         self, library_items: list[Any], limit: int
     ) -> list[dict[str, Any]]:
         """Derive the continue watching list from raw library items."""
-        # Filter items with watch progress (timeWatched > 0)
+        # Stremio's rule: a resume point (timeOffset > 0) and not removed, unless temp
         watching = [
             item
             for item in library_items
             if isinstance(item, dict)
-            and ((item.get("state") or {}).get("timeWatched") or 0) > 0
+            and ((item.get("state") or {}).get("timeOffset") or 0) > 0
+            and (not item.get("removed", False) or item.get("temp", False))
         ]
 
         # Sort by most recently watched and limit
@@ -1366,10 +1367,6 @@ class StremioClient:
 
         for item in watching:
             try:
-                # Skip removed items
-                if item.get("removed", False):
-                    continue
-
                 # Extract item data
                 _id = item.get("_id", "")
                 name = item.get("name", "Unknown")
