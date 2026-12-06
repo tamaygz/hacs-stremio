@@ -298,6 +298,47 @@ async def test_coordinator_enriches_last_watched_without_current_watching(
 
 
 @pytest.mark.asyncio
+async def test_coordinator_caches_series_metadata_across_polls(
+    hass: HomeAssistant, mock_config_entry
+):
+    """Series metadata is fetched once while the series stays current."""
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=(
+            [],
+            [
+                {
+                    "title": "Breaking Bad",
+                    "type": "series",
+                    "progress": 1200,
+                    "duration": 3600,
+                    "season": 1,
+                    "episode": 1,
+                    "imdb_id": "tt0903747",
+                    "watched_at": NOW_ISO,
+                }
+            ],
+        )
+    )
+    mock_client.async_get_series_metadata = AsyncMock(
+        return_value={
+            "seasons": [{"number": 1, "episodes": [{"number": 1, "title": "Pilot"}]}]
+        }
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    await coordinator._async_update_data()
+    data = await coordinator._async_update_data()
+
+    mock_client.async_get_series_metadata.assert_awaited_once_with("tt0903747")
+    assert data["current_watching"]["episode_title"] == "Pilot"
+    assert data["resume_item"]["episode_title"] == "Pilot"
+
+
+@pytest.mark.asyncio
 async def test_coordinator_filters_malformed_library_and_continue_watching_items(
     hass: HomeAssistant, mock_config_entry
 ):

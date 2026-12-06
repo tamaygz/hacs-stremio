@@ -79,6 +79,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._is_polling_gated: bool = False
         self._current_stream_url: str | None = None  # Track current stream URL
         self._delayed_refresh_task: asyncio.Task | None = None  # Track pending refresh task
+        self._series_metadata: dict[str, dict[str, Any]] = {}  # imdb_id -> Cinemeta meta
 
         # Get scan interval from options or use default
         self._configured_scan_interval = entry.options.get(
@@ -483,87 +484,47 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raise last_error  # type: ignore[misc]
 
     async def _enrich_with_episode_titles(self, data: dict[str, Any]) -> None:
-        """Enrich current_watching and last_watched with episode titles for series.
+        """Add episode titles from Cinemeta to the current, resume and last series items.
 
-        Fetches metadata from Cinemeta to get episode titles for TV shows.
-        This is only done for the current and last watched items, not the full list.
+        Metadata is cached per imdb_id across polls; only ids still in use are kept.
 
         Args:
             data: The coordinator data dictionary to enrich
         """
-        items_to_enrich = []
-        current = data.get("current_watching")
-        last = data.get("last_watched")
-
-        # Collect series items that need episode title enrichment
-        if isinstance(current, dict):
-            if (
-                current.get("type") == "series"
-                and current.get("season") is not None
-                and current.get("episode") is not None
-                and not current.get("episode_title")
-            ):
-                items_to_enrich.append(("current_watching", current))
-
-        if isinstance(last, dict):
-            if (
-                last.get("type") == "series"
-                and last.get("season") is not None
-                and last.get("episode") is not None
-                and not last.get("episode_title")
-            ):
-                # Don't fetch again if it's the same as current_watching
-                current_item = current if isinstance(current, dict) else {}
-                if (
-                    last.get("imdb_id") != current_item.get("imdb_id")
-                    or last.get("season") != current_item.get("season")
-                    or last.get("episode") != current_item.get("episode")
-                ):
-                    items_to_enrich.append(("last_watched", last))
-                else:
-                    # Copy episode title from current if same episode
-                    if current_item.get("episode_title"):
-                        last["episode_title"] = current_item["episode_title"]
-
-        # Fetch metadata for unique series
-        fetched_metadata: dict[str, dict[str, Any] | None] = {}
-
-        for key, item in items_to_enrich:
-            imdb_id = item.get("imdb_id")
-            if not imdb_id:
+        # shortcut: a cached series never refreshes while it stays current/last,
+        # so a newly released episode shows no title until the series drops out.
+        needed: set[str] = set()
+        for key in ("current_watching", "resume_item", "last_watched"):
+            item = data.get(key)
+            if not isinstance(item, dict) or item.get("type") != "series":
                 continue
+            imdb_id = item.get("imdb_id")
+            if not imdb_id or item.get("season") is None or item.get("episode") is None:
+                continue
+            needed.add(imdb_id)
 
-            # Fetch metadata if not already fetched
-            if imdb_id not in fetched_metadata:
+            if imdb_id not in self._series_metadata:
                 try:
                     metadata = await self.client.async_get_series_metadata(imdb_id)
-                    fetched_metadata[imdb_id] = metadata
                 except Exception as err:
                     _LOGGER.debug("Failed to fetch metadata for %s: %s", imdb_id, err)
-                    fetched_metadata[imdb_id] = None
+                    metadata = None
+                if not metadata:
+                    continue  # not cached: retried next poll
+                self._series_metadata[imdb_id] = metadata
 
-            metadata = fetched_metadata.get(imdb_id)
-            if not metadata:
-                continue
-
-            # Find the episode title
-            season_num = item.get("season")
-            episode_num = item.get("episode")
-
-            for season_data in metadata.get("seasons", []):
-                if season_data.get("number") == season_num:
+            for season_data in self._series_metadata[imdb_id].get("seasons", []):
+                if season_data.get("number") == item["season"]:
                     for ep_data in season_data.get("episodes", []):
-                        if ep_data.get("number") == episode_num:
-                            episode_title = ep_data.get("title")
-                            if episode_title:
-                                data[key]["episode_title"] = episode_title
-                                _LOGGER.debug(
-                                    "Enriched %s with episode title: %s",
-                                    key,
-                                    episode_title,
-                                )
+                        if ep_data.get("number") == item["episode"]:
+                            if ep_data.get("title"):
+                                item["episode_title"] = ep_data["title"]
                             break
                     break
+
+        self._series_metadata = {
+            k: v for k, v in self._series_metadata.items() if k in needed
+        }
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from Stremio API.
