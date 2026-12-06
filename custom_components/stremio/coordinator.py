@@ -64,7 +64,6 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             logic that requires hass or async operations is deferred to _async_setup().
         """
         self.client = client
-        self._entry_param = entry  # Store temporarily
         self._previous_watching: dict[str, Any] | None = None
         self._previous_library_count: int = 0
         self._previous_series_episodes: dict[str, tuple[int, int]] = (
@@ -91,12 +90,10 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=self._configured_scan_interval),
         )
-
-        # Set entry after parent init to avoid it being overwritten
-        self.entry = self._entry_param
 
     def _normalize_media_items(
         self, items: Any, label: str
@@ -123,18 +120,6 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         return valid_items
-
-    @property
-    def config_entry(self):
-        """Return the config entry associated with this coordinator."""
-        return self.entry
-
-    @config_entry.setter
-    def config_entry(self, value):
-        """Set the config entry (for Home Assistant compatibility)."""
-        # Home Assistant may try to set this during initialization
-        # We store it as self.entry instead
-        self.entry = value
 
     async def _async_setup(self) -> None:
         """Set up the coordinator.
@@ -697,7 +682,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Authentication error - trigger reauth
             self._consecutive_failures += 1
             _LOGGER.error("Authentication failed: %s", err)
-            self.entry.async_start_reauth(self.hass)
+            self.config_entry.async_start_reauth(self.hass)
             raise UpdateFailed(f"Authentication failed: {err}") from err
 
         except StremioConnectionError as err:

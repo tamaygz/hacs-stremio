@@ -116,8 +116,8 @@ async def test_coordinator_fetch_data_auth_failure(
     )
 
     # Verify entry is set
-    assert coordinator.entry is not None
-    assert coordinator.entry == mock_config_entry
+    assert coordinator.config_entry is not None
+    assert coordinator.config_entry == mock_config_entry
 
     # Call update which should raise and trigger reauth
     try:
