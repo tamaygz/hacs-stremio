@@ -92,11 +92,14 @@ async def async_handover(
     season: int | None = None,
     episode: int | None = None,
     method: str | None = None,
+    media_info: dict[str, Any] | None = None,
 ) -> None:
     """Hand a stream over to an Apple TV and record it as now playing.
 
     Without media_id/stream_url the coordinator's current_watching item is used.
     Without device_id the target comes from the entry options or discovery.
+    media_info (title, poster, progress...) is what gets recorded as now playing;
+    without it a minimal one is built from media_id/type/season/episode.
 
     Raises:
         ServiceValidationError: Nothing to hand over.
@@ -107,7 +110,7 @@ async def async_handover(
         CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
     )
 
-    media_info: dict[str, Any] = {
+    media_info = media_info or {
         "imdb_id": media_id,
         "type": media_type,
         "season": season,

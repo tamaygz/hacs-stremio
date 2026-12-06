@@ -19,20 +19,16 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .apple_tv_handover import HandoverError, HandoverManager
 from .const import (
-    CONF_APPLE_TV_CREDENTIALS,
     CONF_APPLE_TV_ENTITY_ID,
-    CONF_APPLE_TV_IDENTIFIER,
     CONF_ENABLE_APPLE_TV_HANDOVER,
-    CONF_HANDOVER_METHOD,
     DEFAULT_ENABLE_APPLE_TV_HANDOVER,
-    DEFAULT_HANDOVER_METHOD,
     DOMAIN,
 )
 from .coordinator import StremioDataUpdateCoordinator
 from .entity_helpers import get_device_info
 from .media_source import StremioMediaSource
+from .playback_helpers import async_handover
 from .stremio_client import StremioClient, StremioConnectionError
 from .url_helpers import redact_url
 
@@ -403,55 +399,16 @@ class StremioMediaPlayer(
                 "Please try selecting a specific stream from the media browser."
             )
 
-        # Get handover configuration
-        handover_method = options.get(CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD)
-        credentials = options.get(CONF_APPLE_TV_CREDENTIALS)
-        device_identifier = options.get(CONF_APPLE_TV_IDENTIFIER)
-
-        # Use title from media_info if not set from stream resolution
-        display_title = title or media_info.get("title")
-
-        _LOGGER.info(
-            "Starting Apple TV handover: device=%s, method=%s, title=%s, media_id=%s",
-            apple_tv_entity_id,
-            handover_method,
-            display_title,
-            media_info.get("imdb_id"),
-        )
-
-        # Create handover manager and perform handover
-        handover_manager = HandoverManager(
+        await async_handover(
             self.hass,
-            credentials=credentials,
-            device_identifier=device_identifier,
+            self.coordinator,
+            self._client,
+            self._entry,
+            media_id=media_info.get("imdb_id"),
+            stream_url=stream_url,
+            media_info={"title": title, **media_info} if title else media_info,
         )
-
-        try:
-            result = await handover_manager.handover(
-                device_identifier=apple_tv_entity_id,
-                stream_url=stream_url,
-                method=handover_method,
-                title=display_title,
-            )
-
-            _LOGGER.info(
-                "Apple TV handover completed: method=%s, success=%s",
-                result.get("method"),
-                result.get("success"),
-            )
-
-            # Update the current media on the Stremio device coordinator
-            self.coordinator.set_current_media(media_info, stream_url)
-
-            # Request a state update so the UI reflects the new media
-            self.request_state_update()
-
-            # Schedule a refresh after a short delay to allow Stremio's backend to sync
-            self.coordinator.schedule_refresh_after_playback()
-
-        except HandoverError as err:
-            _LOGGER.error("Apple TV handover failed: %s", err)
-            raise HomeAssistantError(f"Apple TV handover failed: {err}") from err
+        self.request_state_update()
 
     async def _resolve_media_source_identifier(
         self, identifier: str

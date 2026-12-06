@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.media_player import MediaPlayerState, MediaType
@@ -367,3 +367,41 @@ class TestMediaPlayerBrowse:
         assert result is not None
         assert result.title == "Library"
         assert result.can_expand is True
+
+    @pytest.mark.asyncio
+    async def test_play_media_hands_over_picked_stream(
+        self,
+        hass: HomeAssistant,
+        mock_media_coordinator,
+        mock_stremio_client,
+        mock_config_entry,
+    ):
+        """A browser-picked stream goes to the shared handover without refetching."""
+        hass.config_entries.async_update_entry(
+            mock_config_entry,
+            options={
+                **mock_config_entry.options,
+                "enable_apple_tv_handover": True,
+                "apple_tv_entity_id": "media_player.living_room",
+            },
+        )
+        player = StremioMediaPlayer(
+            mock_media_coordinator, mock_stremio_client, mock_config_entry
+        )
+        player.hass = hass
+        player.request_state_update = MagicMock()
+
+        with patch(
+            "custom_components.stremio.media_player.async_handover", AsyncMock()
+        ) as shared:
+            await player.async_play_media(
+                "movie",
+                "media-source://stremio/movie/tt0111161#https%3A%2F%2Fcdn.example%2Fv.mp4",
+            )
+
+        shared.assert_awaited_once()
+        kwargs = shared.await_args.kwargs
+        assert kwargs["stream_url"] == "https://cdn.example/v.mp4"
+        assert kwargs["media_id"] == "tt0111161"
+        assert kwargs["media_info"]["title"] == "The Shawshank Redemption"
+        mock_stremio_client.async_get_streams.assert_not_called()
