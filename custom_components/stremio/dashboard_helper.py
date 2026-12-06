@@ -7,6 +7,9 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -16,22 +19,32 @@ DASHBOARD_ICON = "mdi:filmstrip"
 EVENT_LOVELACE_UPDATED = "lovelace_updated"
 
 
-def get_testing_dashboard_config(entity_id: str) -> dict[str, Any]:
+def _sensor_entity_id(hass: HomeAssistant, player_entity_id: str, key: str) -> str:
+    """Return the real ID of the player's sibling sensor ``key`` from the registry."""
+    registry = er.async_get(hass)
+    player = registry.async_get(player_entity_id)
+    if player and player.config_entry_id:
+        sensor_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{player.config_entry_id}_{key}"
+        )
+        if sensor_id:
+            return sensor_id
+    # Not registered yet: assume the default naming of a fresh install
+    return f"sensor.stremio_{key}"
+
+
+def get_testing_dashboard_config(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     """Generate a testing dashboard configuration.
 
     Args:
+        hass: Home Assistant instance
         entity_id: The entity ID of the Stremio media player
 
     Returns:
         Dashboard configuration dictionary
     """
-    # Extract the sensor entity IDs from the media player entity ID
-    # New installs: media_player.stremio -> sensor.stremio_<sensor_type>
-    # Older installs: media_player.stremio_<user_id>_stremio -> sensor.stremio_<user_id>_<sensor_type>
-    base_id = entity_id.replace("media_player.", "sensor.").replace("_stremio", "")
-
-    continue_watching_sensor = f"{base_id}_continue_watching_count"
-    library_sensor = f"{base_id}_library_count"
+    continue_watching_sensor = _sensor_entity_id(hass, entity_id, "continue_watching_count")
+    library_sensor = _sensor_entity_id(hass, entity_id, "library_count")
 
     return {
         "views": [
@@ -392,7 +405,7 @@ async def async_create_testing_dashboard(
         if DASHBOARD_URL_PATH in lovelace_data.dashboards:
             _LOGGER.info("Dashboard already registered, updating content only")
             dashboard_config = lovelace_data.dashboards[DASHBOARD_URL_PATH]
-            config = get_testing_dashboard_config(entity_id)
+            config = get_testing_dashboard_config(hass, entity_id)
             await dashboard_config.async_save(config)
             _LOGGER.info("Updated existing Stremio testing dashboard")
             return
@@ -456,7 +469,7 @@ async def async_create_testing_dashboard(
         _LOGGER.info("Registered dashboard panel at /%s", DASHBOARD_URL_PATH)
 
         # Now create/update the dashboard content
-        config = get_testing_dashboard_config(entity_id)
+        config = get_testing_dashboard_config(hass, entity_id)
         await storage_dashboard.async_save(config)
         _LOGGER.info("Updated Stremio testing dashboard configuration")
         
