@@ -10,6 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.stremio.apple_tv_handover import HandoverError, HandoverManager
+from custom_components.stremio.const import CONF_APPLE_TV_ENTITY_ID
 from custom_components.stremio.playback_helpers import _async_pick_device
 
 
@@ -68,6 +69,17 @@ async def test_pick_device_several_discovered_raises():
     )
     with pytest.raises(HomeAssistantError, match="Living Room TV, Bedroom TV"):
         await _async_pick_device(manager, {}, "airplay")
+
+
+async def test_pick_device_uses_configured_entity_before_discovery():
+    """AirPlay with only an entity configured never falls back to discovery."""
+    manager = MagicMock()
+    manager.discover_apple_tv_devices = AsyncMock(
+        return_value={"Living Room TV": "id1", "Bedroom TV": "id2"}
+    )
+    options = {CONF_APPLE_TV_ENTITY_ID: "media_player.bedroom_tv"}
+    assert await _async_pick_device(manager, options, "airplay") == "media_player.bedroom_tv"
+    manager.discover_apple_tv_devices.assert_not_called()
 
 
 @pytest.mark.parametrize(

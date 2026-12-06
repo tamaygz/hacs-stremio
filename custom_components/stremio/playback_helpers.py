@@ -64,6 +64,9 @@ async def _async_pick_device(
         return configured_entity
     if configured_device:
         return configured_device
+    if configured_entity:
+        # The manager maps an entity to its AirPlay device name
+        return configured_entity
 
     devices = await manager.discover_apple_tv_devices(timeout=5)
     if not devices:
