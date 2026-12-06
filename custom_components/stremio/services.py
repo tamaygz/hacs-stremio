@@ -128,7 +128,9 @@ HANDOVER_SCHEMA = ENTRY_SCHEMA.extend(
     }
 )
 
-SET_CURRENTLY_WATCHING_SCHEMA = ENTRY_SCHEMA.extend(
+_SECONDS = vol.All(vol.Coerce(int), vol.Range(min=0))  # type: ignore[arg-type]
+
+PLAYBACK_SCHEMA = ENTRY_SCHEMA.extend(
     {
         vol.Required(ATTR_MEDIA_ID): cv.string,
         vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
@@ -138,52 +140,15 @@ SET_CURRENTLY_WATCHING_SCHEMA = ENTRY_SCHEMA.extend(
         vol.Optional(ATTR_EPISODE): vol.All(
             vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
         ),
-        vol.Optional(ATTR_PROGRESS): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_DURATION): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_FALLBACK_TO_WATCHED, default=False): cv.boolean,
+        vol.Optional(ATTR_PROGRESS): _SECONDS,
+        vol.Optional(ATTR_DURATION): _SECONDS,
     }
 )
-
-UPDATE_WATCH_PROGRESS_SCHEMA = ENTRY_SCHEMA.extend(
-    {
-        vol.Required(ATTR_MEDIA_ID): cv.string,
-        vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
-        vol.Required(ATTR_PROGRESS): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_SEASON): vol.All(
-            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_EPISODE): vol.All(
-            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_DURATION): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-    }
+SET_CURRENTLY_WATCHING_SCHEMA = PLAYBACK_SCHEMA.extend(
+    {vol.Optional(ATTR_FALLBACK_TO_WATCHED, default=False): cv.boolean}
 )
-
-MARK_WATCHED_SCHEMA = ENTRY_SCHEMA.extend(
-    {
-        vol.Required(ATTR_MEDIA_ID): cv.string,
-        vol.Required(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
-        vol.Optional(ATTR_SEASON): vol.All(
-            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_EPISODE): vol.All(
-            vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_PROGRESS): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-        vol.Optional(ATTR_DURATION): vol.All(
-            vol.Coerce(int), vol.Range(min=0)  # type: ignore[arg-type]
-        ),
-    }
+UPDATE_WATCH_PROGRESS_SCHEMA = PLAYBACK_SCHEMA.extend(
+    {vol.Required(ATTR_PROGRESS): _SECONDS}
 )
 
 BROWSE_CATALOG_SCHEMA = ENTRY_SCHEMA.extend(
@@ -684,143 +649,45 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         # Schedule a refresh after a short delay to allow Stremio's backend to sync
         coordinator.schedule_refresh_after_playback()
 
-    async def handle_set_currently_watching(call: ServiceCall) -> None:
-        """Handle set_currently_watching service call."""
-        coordinator, client, _ = _get_entry_data(
-            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
-        )
+    def _playback_handler(client_method: str, action: str):
+        """Build a handler for one of the playback-state services."""
 
-        media_id = call.data[ATTR_MEDIA_ID]
-        media_type = call.data[ATTR_MEDIA_TYPE]
-        season = call.data.get(ATTR_SEASON)
-        episode = call.data.get(ATTR_EPISODE)
-        progress = call.data.get(ATTR_PROGRESS)
-        duration = call.data.get(ATTR_DURATION)
-        fallback_to_watched = call.data.get(ATTR_FALLBACK_TO_WATCHED, False)
-
-        _validate_series_fields(media_type, season, episode)
-
-        _LOGGER.info(
-            "Setting currently watching: %s (%s) S%sE%s",
-            media_id,
-            media_type,
-            season,
-            episode,
-        )
-
-        try:
-            success = await client.async_set_currently_watching(
-                media_id=media_id,
-                media_type=media_type,
-                season=season,
-                episode=episode,
-                progress=progress,
-                duration=duration,
+        async def handler(call: ServiceCall) -> None:
+            coordinator, client, _ = _get_entry_data(
+                hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
             )
-            if not success and fallback_to_watched:
-                _LOGGER.warning(
-                    "Set currently watching failed; falling back to mark watched"
-                )
-                success = await client.async_mark_watched(
-                    media_id=media_id,
-                    media_type=media_type,
-                    season=season,
-                    episode=episode,
-                    progress=progress,
-                    duration=duration,
-                )
-
-            if not success:
-                raise HomeAssistantError(
-                    "Failed to update playback state (currently watching)"
-                )
-
-            await coordinator.async_request_refresh()
-        except StremioConnectionError as err:
-            raise HomeAssistantError(
-                f"Failed to set currently watching: {err}"
-            ) from err
-
-    async def handle_update_watch_progress(call: ServiceCall) -> None:
-        """Handle update_watch_progress service call."""
-        coordinator, client, _ = _get_entry_data(
-            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
-        )
-
-        media_id = call.data[ATTR_MEDIA_ID]
-        media_type = call.data[ATTR_MEDIA_TYPE]
-        season = call.data.get(ATTR_SEASON)
-        episode = call.data.get(ATTR_EPISODE)
-        progress = call.data[ATTR_PROGRESS]
-        duration = call.data.get(ATTR_DURATION)
-
-        _validate_series_fields(media_type, season, episode)
-
-        _LOGGER.info(
-            "Updating watch progress: %s (%s) S%sE%s progress=%s",
-            media_id,
-            media_type,
-            season,
-            episode,
-            progress,
-        )
-
-        try:
-            success = await client.async_update_watch_progress(
-                media_id=media_id,
-                media_type=media_type,
-                season=season,
-                episode=episode,
-                progress=progress,
-                duration=duration,
+            fields = {
+                "media_id": call.data[ATTR_MEDIA_ID],
+                "media_type": call.data[ATTR_MEDIA_TYPE],
+                "season": call.data.get(ATTR_SEASON),
+                "episode": call.data.get(ATTR_EPISODE),
+                "progress": call.data.get(ATTR_PROGRESS),
+                "duration": call.data.get(ATTR_DURATION),
+            }
+            _validate_series_fields(
+                fields["media_type"], fields["season"], fields["episode"]
             )
-            if not success:
-                raise HomeAssistantError("Failed to update watch progress")
-
-            await coordinator.async_request_refresh()
-        except StremioConnectionError as err:
-            raise HomeAssistantError(
-                f"Failed to update watch progress: {err}"
-            ) from err
-
-    async def handle_mark_watched(call: ServiceCall) -> None:
-        """Handle mark_watched service call."""
-        coordinator, client, _ = _get_entry_data(
-            hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
-        )
-
-        media_id = call.data[ATTR_MEDIA_ID]
-        media_type = call.data[ATTR_MEDIA_TYPE]
-        season = call.data.get(ATTR_SEASON)
-        episode = call.data.get(ATTR_EPISODE)
-        progress = call.data.get(ATTR_PROGRESS)
-        duration = call.data.get(ATTR_DURATION)
-
-        _validate_series_fields(media_type, season, episode)
-
-        _LOGGER.info(
-            "Marking watched: %s (%s) S%sE%s",
-            media_id,
-            media_type,
-            season,
-            episode,
-        )
-
-        try:
-            success = await client.async_mark_watched(
-                media_id=media_id,
-                media_type=media_type,
-                season=season,
-                episode=episode,
-                progress=progress,
-                duration=duration,
+            _LOGGER.info(
+                "%s: %s (%s) S%sE%s",
+                action,
+                fields["media_id"],
+                fields["media_type"],
+                fields["season"],
+                fields["episode"],
             )
-            if not success:
-                raise HomeAssistantError("Failed to mark watched")
 
-            await coordinator.async_request_refresh()
-        except StremioConnectionError as err:
-            raise HomeAssistantError(f"Failed to mark watched: {err}") from err
+            try:
+                success = await getattr(client, client_method)(**fields)
+                if not success and call.data.get(ATTR_FALLBACK_TO_WATCHED):
+                    _LOGGER.warning("%s failed; falling back to mark watched", action)
+                    success = await client.async_mark_watched(**fields)
+                if not success:
+                    raise HomeAssistantError(f"Failed to {action}")
+                await coordinator.async_request_refresh()
+            except StremioConnectionError as err:
+                raise HomeAssistantError(f"Failed to {action}: {err}") from err
+
+        return handler
 
     async def handle_browse_catalog(call: ServiceCall) -> ServiceResponse:
         """Handle browse_catalog service call.
@@ -1114,22 +981,22 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_CURRENTLY_WATCHING,
-        handle_set_currently_watching,
+        _playback_handler("async_set_currently_watching", "set currently watching"),
         schema=SET_CURRENTLY_WATCHING_SCHEMA,
     )
 
     hass.services.async_register(
         DOMAIN,
         SERVICE_UPDATE_WATCH_PROGRESS,
-        handle_update_watch_progress,
+        _playback_handler("async_update_watch_progress", "update watch progress"),
         schema=UPDATE_WATCH_PROGRESS_SCHEMA,
     )
 
     hass.services.async_register(
         DOMAIN,
         SERVICE_MARK_WATCHED,
-        handle_mark_watched,
-        schema=MARK_WATCHED_SCHEMA,
+        _playback_handler("async_mark_watched", "mark watched"),
+        schema=PLAYBACK_SCHEMA,
     )
 
     hass.services.async_register(
