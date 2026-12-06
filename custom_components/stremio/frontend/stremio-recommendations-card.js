@@ -7,6 +7,8 @@
  * @extends LitElement
  */
 
+import { enrichWithLibraryData } from './stremio-library-lookup.js';
+
 // Safe LitElement access - wait for HA frontend to be ready
 const loadCardHelpers = async () => {
   if (customElements.get("ha-panel-lovelace")) {
@@ -505,9 +507,6 @@ class StremioRecommendationsCard extends LitElement {
     this._loading = false;
     this._error = null;
     this._lastFetchTime = 0;
-    this._librarySensorEntityId = null;
-    this._libraryItemsRef = null;
-    this._libraryItemsByMediaId = null;
     
     // Bind methods that are used as event handlers
     this._closeDetail = this._closeDetail.bind(this);
@@ -648,7 +647,7 @@ class StremioRecommendationsCard extends LitElement {
 
   _handleItemClick(item) {
     // Enrich recommendation item with library progress data if available
-    const enrichedItem = this._enrichWithLibraryData(item);
+    const enrichedItem = enrichWithLibraryData(this, item, item.imdb_id || item.id);
     this._selectedItem = enrichedItem;
     
     // Fire event for external listeners
@@ -666,89 +665,6 @@ class StremioRecommendationsCard extends LitElement {
         },
       })
     );
-  }
-
-  _enrichWithLibraryData(item) {
-    if (!this._hass) return item;
-    const mediaId = item.imdb_id || item.id;
-    if (!mediaId) return item;
-
-    const libraryItemsByMediaId = this._getLibraryItemsByMediaId();
-    if (!libraryItemsByMediaId) return item;
-
-    const libraryItem = libraryItemsByMediaId.get(mediaId);
-    if (!libraryItem) return item;
-
-    return {
-      ...item,
-      progress_percent: libraryItem.progress_percent || 0,
-      progress: libraryItem.progress || 0,
-      duration: libraryItem.duration || 0,
-      season: libraryItem.season || libraryItem.last_season,
-      episode: libraryItem.episode || libraryItem.last_episode,
-      last_season: libraryItem.last_season || libraryItem.season,
-      last_episode: libraryItem.last_episode || libraryItem.episode,
-      flagged_watched: libraryItem.flagged_watched || 0,
-      in_library: true,
-    };
-  }
-
-  _findLibrarySensor() {
-    if (!this._hass?.states) return null;
-    if (
-      this._librarySensorEntityId &&
-      this._hass.states[this._librarySensorEntityId]
-    ) {
-      return this._hass.states[this._librarySensorEntityId];
-    }
-
-    for (const entityId in this._hass.states) {
-      if (entityId.startsWith('sensor.stremio') && entityId.endsWith('_library_count')) {
-        this._librarySensorEntityId = entityId;
-        return this._hass.states[entityId];
-      }
-    }
-    for (const entityId in this._hass.states) {
-      if (entityId.includes('stremio') && entityId.includes('library_count')) {
-        this._librarySensorEntityId = entityId;
-        return this._hass.states[entityId];
-      }
-    }
-    this._librarySensorEntityId = null;
-    return null;
-  }
-
-  _getLibraryItemsByMediaId() {
-    const librarySensor = this._findLibrarySensor();
-    if (!librarySensor) return null;
-
-    const libraryItems = librarySensor.attributes?.items;
-    if (!Array.isArray(libraryItems)) return null;
-
-    if (this._libraryItemsByMediaId && this._libraryItemsRef === libraryItems) {
-      return this._libraryItemsByMediaId;
-    }
-
-    const libraryItemsByMediaId = new Map();
-    for (const libraryItem of libraryItems) {
-      if (!libraryItem || typeof libraryItem !== 'object') continue;
-      if (libraryItem.imdb_id) {
-        libraryItemsByMediaId.set(libraryItem.imdb_id, libraryItem);
-      }
-      if (libraryItem.id) {
-        libraryItemsByMediaId.set(libraryItem.id, libraryItem);
-      }
-    }
-
-    this._libraryItemsRef = libraryItems;
-    this._libraryItemsByMediaId = libraryItemsByMediaId;
-    return this._libraryItemsByMediaId;
-  }
-
-  _invalidateLibraryCache() {
-    this._librarySensorEntityId = null;
-    this._libraryItemsRef = null;
-    this._libraryItemsByMediaId = null;
   }
 
   _closeDetail() {
@@ -809,7 +725,7 @@ class StremioRecommendationsCard extends LitElement {
 
   _showEpisodePicker(item) {
     // Enrich with library data for progress display in the episode picker
-    const enrichedItem = this._enrichWithLibraryData(item);
+    const enrichedItem = enrichWithLibraryData(this, item, item.imdb_id || item.id);
     const mediaId = item.imdb_id || item.id;
 
     if (window.StremioEpisodePicker) {
@@ -1029,7 +945,7 @@ class StremioRecommendationsCard extends LitElement {
   _renderItem(item) {
     const title = item.title || item.name || 'Unknown';
     const reason = item.recommendation_reason;
-    const enriched = this._enrichWithLibraryData(item);
+    const enriched = enrichWithLibraryData(this, item, item.imdb_id || item.id);
     const progress = enriched.progress_percent || 0;
     const isWatched = progress >= 98 || enriched.flagged_watched === 1;
 

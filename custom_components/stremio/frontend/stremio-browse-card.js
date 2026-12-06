@@ -10,6 +10,8 @@
  * @cacheBust 2026021223
  */
 
+import { enrichWithLibraryData } from './stremio-library-lookup.js';
+
 // Safe LitElement access - wait for HA frontend to be ready
 const loadCardHelpers = async () => {
   if (customElements.get("ha-panel-lovelace")) {
@@ -585,9 +587,6 @@ class StremioBrowseCard extends LitElement {
     this._searchDebounceTimer = null;
     this._loadingMore = false;
     this._searchHasMore = false;
-    this._librarySensorEntityId = null;
-    this._libraryItemsRef = null;
-    this._libraryItemsByMediaId = null;
     this._genres = [
       'Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime',
       'Documentary', 'Drama', 'Family', 'Fantasy', 'History', 'Horror',
@@ -928,7 +927,7 @@ class StremioBrowseCard extends LitElement {
 
   _showDetailView(item) {
     // Enrich catalog item with library progress data if available
-    const enrichedItem = this._enrichWithLibraryData(item);
+    const enrichedItem = enrichWithLibraryData(this, item, this._extractMediaId(item));
     this._selectedItem = enrichedItem;
     
     // Fire event for external listeners
@@ -959,104 +958,6 @@ class StremioBrowseCard extends LitElement {
     );
   }
 
-  _enrichWithLibraryData(item) {
-    // Cross-reference catalog item with library data to add progress/watched info
-    if (!this._hass) return item;
-
-    const mediaId = this._extractMediaId(item);
-    if (!mediaId) return item;
-
-    const libraryItemsByMediaId = this._getLibraryItemsByMediaId();
-    if (!libraryItemsByMediaId) return item;
-
-    const libraryItem = libraryItemsByMediaId.get(mediaId);
-
-    if (!libraryItem) return item;
-
-    // Merge library progress data into the catalog item
-    return {
-      ...item,
-      progress_percent: libraryItem.progress_percent || 0,
-      progress: libraryItem.progress || 0,
-      duration: libraryItem.duration || 0,
-      season: libraryItem.season || libraryItem.last_season,
-      episode: libraryItem.episode || libraryItem.last_episode,
-      last_season: libraryItem.last_season || libraryItem.season,
-      last_episode: libraryItem.last_episode || libraryItem.episode,
-      flagged_watched: libraryItem.flagged_watched || 0,
-      in_library: true,
-    };
-  }
-
-  _findLibrarySensor() {
-    if (!this._hass?.states) return null;
-    if (
-      this._librarySensorEntityId &&
-      this._hass.states[this._librarySensorEntityId]
-    ) {
-      return this._hass.states[this._librarySensorEntityId];
-    }
-
-    if (this.config?.entity?.startsWith('media_player.')) {
-      const baseSensorEntityId = this.config.entity
-        .replace('media_player.', 'sensor.')
-        .replace('_stremio', '');
-      const derivedLibrarySensorEntityId = `${baseSensorEntityId}_library_count`;
-      if (this._hass.states[derivedLibrarySensorEntityId]) {
-        this._librarySensorEntityId = derivedLibrarySensorEntityId;
-        return this._hass.states[derivedLibrarySensorEntityId];
-      }
-    }
-
-    for (const entityId in this._hass.states) {
-      if (entityId.startsWith('sensor.stremio') && entityId.endsWith('_library_count')) {
-        this._librarySensorEntityId = entityId;
-        return this._hass.states[entityId];
-      }
-    }
-    for (const entityId in this._hass.states) {
-      if (entityId.includes('stremio') && entityId.includes('library_count')) {
-        this._librarySensorEntityId = entityId;
-        return this._hass.states[entityId];
-      }
-    }
-    this._librarySensorEntityId = null;
-    return null;
-  }
-
-  _getLibraryItemsByMediaId() {
-    const librarySensor = this._findLibrarySensor();
-    if (!librarySensor) return null;
-
-    const libraryItems = librarySensor.attributes?.items;
-    if (!Array.isArray(libraryItems)) return null;
-
-    if (this._libraryItemsByMediaId && this._libraryItemsRef === libraryItems) {
-      return this._libraryItemsByMediaId;
-    }
-
-    const libraryItemsByMediaId = new Map();
-    for (const libraryItem of libraryItems) {
-      if (!libraryItem || typeof libraryItem !== 'object') continue;
-      if (libraryItem.imdb_id) {
-        libraryItemsByMediaId.set(libraryItem.imdb_id, libraryItem);
-      }
-      if (libraryItem.id) {
-        libraryItemsByMediaId.set(libraryItem.id, libraryItem);
-      }
-    }
-
-    this._libraryItemsRef = libraryItems;
-    this._libraryItemsByMediaId = libraryItemsByMediaId;
-    return this._libraryItemsByMediaId;
-  }
-
-  _invalidateLibraryCache() {
-    this._librarySensorEntityId = null;
-    this._libraryItemsRef = null;
-    this._libraryItemsByMediaId = null;
-  }
-
   _showEpisodePicker(item, mode = 'streams') {
     const onEpisodeSelected = (season, episode) => {
       console.log('[Browse Card] Episode selected:', { season, episode, mode });
@@ -1078,7 +979,7 @@ class StremioBrowseCard extends LitElement {
     const mediaId = this._extractMediaId(item);
 
     // Enrich with library data for progress display in the episode picker
-    const enrichedItem = this._enrichWithLibraryData(item);
+    const enrichedItem = enrichWithLibraryData(this, item, this._extractMediaId(item));
     
     // Use the global helper if available
     if (window.StremioEpisodePicker) {
@@ -1602,7 +1503,7 @@ class StremioBrowseCard extends LitElement {
 
   _renderCatalogItem(item) {
     const mediaType = this._getItemMediaType(item);
-    const enriched = this._enrichWithLibraryData(item);
+    const enriched = enrichWithLibraryData(this, item, this._extractMediaId(item));
     const progress = enriched.progress_percent || 0;
     const isWatched = progress >= 98 || enriched.flagged_watched === 1;
     
