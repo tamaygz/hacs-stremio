@@ -586,30 +586,36 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reverse=True,
                 )
 
-                # The most recently watched unfinished item can be resumed;
-                # it only counts as current if Stremio saw it recently.
-                for item in sorted_watching:
+                def _with_progress(item: dict[str, Any]) -> tuple[dict[str, Any], float]:
                     progress = item.get("progress", 0)
-                    duration = item.get("duration", 1)
-                    progress_percent = (
-                        (progress / duration * 100) if duration > 0 else 0
-                    )
+                    duration = item.get("duration", 0)
+                    percent = (progress / duration * 100) if duration > 0 else 0
+                    return {
+                        **item,
+                        "progress_percent": round(percent, 1),
+                        "time_offset": progress,
+                        "stream_url": self._current_stream_url,
+                    }, percent
 
-                    if 0 < progress_percent < 95:  # Not finished
-                        data["resume_item"] = {
-                            **item,
-                            "progress_percent": round(progress_percent, 1),
-                            "time_offset": progress,
-                            "stream_url": self._current_stream_url,
-                        }
-                        watched_at = dt_util.parse_datetime(item.get("watched_at") or "")
-                        if (
-                            watched_at
-                            and dt_util.utcnow() - dt_util.as_utc(watched_at)
-                            <= CURRENTLY_WATCHING_WINDOW
-                        ):
-                            data["current_watching"] = data["resume_item"]
+                # The most recently watched unfinished item can be resumed.
+                for item in sorted_watching:
+                    resumable, percent = _with_progress(item)
+                    if 0 < percent < 95:
+                        data["resume_item"] = resumable
                         break
+
+                # The most recent item is current if Stremio saw it recently and
+                # it isn't finished. A title that was just started or handed over
+                # has no progress yet (or no known duration), so 0% still counts.
+                newest, percent = _with_progress(sorted_watching[0])
+                watched_at = dt_util.parse_datetime(newest.get("watched_at") or "")
+                if (
+                    percent < 95
+                    and watched_at
+                    and dt_util.utcnow() - dt_util.as_utc(watched_at)
+                    <= CURRENTLY_WATCHING_WINDOW
+                ):
+                    data["current_watching"] = newest
 
                 # Last watched is the most recent item
                 if sorted_watching:

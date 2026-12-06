@@ -222,6 +222,52 @@ async def test_coordinator_current_watching_requires_recent_watch(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("progress", "duration", "is_current"),
+    [
+        (0, 7200, True),  # just handed over: Stremio holds a 1 ms placeholder
+        (0, 0, True),  # never played in Stremio: duration unknown
+        (7000, 7200, False),  # finished
+    ],
+)
+async def test_coordinator_just_started_title_is_current(
+    hass: HomeAssistant, mock_config_entry, progress, duration, is_current
+):
+    """A title seen just now is current even before it has any progress."""
+    older = {
+        "title": "Older Movie",
+        "type": "movie",
+        "progress": 2880,
+        "duration": 7200,
+        "imdb_id": "tt0000001",
+        "watched_at": (dt_util.utcnow() - timedelta(days=2)).isoformat(),
+    }
+    fresh = {
+        "title": "Fresh Movie",
+        "type": "movie",
+        "progress": progress,
+        "duration": duration,
+        "imdb_id": "tt0000002",
+        "watched_at": NOW_ISO,
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [older, fresh])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+
+    data = await coordinator._async_update_data()
+
+    current = data["current_watching"]
+    assert (current is not None and current["imdb_id"] == "tt0000002") is is_current
+    if not is_current:
+        assert current is None
+
+
+@pytest.mark.asyncio
 async def test_resume_available_fires_only_when_item_changes(
     hass: HomeAssistant, mock_config_entry
 ):
