@@ -264,29 +264,19 @@ class StremioClient:
             "auth_key": self._auth_key,
         }
 
-    async def async_get_library(self) -> list[dict[str, Any]]:
-        """Fetch user's library items.
+    async def _async_fetch_raw_library(self, action: str) -> list[Any]:
+        """Fetch all raw library items with one datastoreGet call.
 
-        Uses the datastoreGet endpoint with all=true to get all library items.
-        Based on Stremio Core API: https://github.com/Stremio/stremio-core
-
-        DatastoreCommand::Get { ids: [], all: true } fetches all items.
-
-        Returns:
-            List of library item dictionaries
+        Based on Stremio Core: DatastoreCommand::Get { ids: [], all: true }.
 
         Raises:
             StremioAuthError: Authentication failed
             StremioConnectionError: Connection failed
         """
         if not self._auth_key:
-            _LOGGER.error("Cannot get library: client not authenticated")
+            _LOGGER.error("Cannot %s: client not authenticated", action)
             raise StremioConnectionError("Client not authenticated")
 
-        _LOGGER.debug("Fetching library from Stremio API")
-
-        # Use datastoreGet with all=true to fetch full library items
-        # Based on Stremio Core: DatastoreRequest { auth_key, collection, command: Get { ids: [], all: true } }
         payload = {
             "authKey": self._auth_key,
             "collection": COLLECTION_LIBRARY_ITEM,
@@ -295,69 +285,27 @@ class StremioClient:
         }
         _LOGGER.debug("Sending datastoreGet request for library items")
 
-        data = await self._post(STREMIO_DATASTORE_GET_URL, payload, "get library")
-        _LOGGER.debug("Library API response keys: %s", list(data.keys()))
+        data = await self._post(STREMIO_DATASTORE_GET_URL, payload, action)
 
         # datastoreGet returns {"result": [item1, item2, ...]} - flat array of items
         library_items = data.get("result", [])
-
-        # Validate response structure
         if not isinstance(library_items, list):
             _LOGGER.warning("Unexpected library response type: %s", type(library_items))
             library_items = []
 
         _LOGGER.info("Fetched %d library items from Stremio", len(library_items))
-        if library_items and isinstance(library_items[0], dict):
-            _LOGGER.debug("First library item keys: %s", list(library_items[0].keys()))
-        return self._process_library_items(library_items)
+        return library_items
 
-    async def async_get_continue_watching(
-        self, limit: int = 100
+    def _continue_watching_from(
+        self, library_items: list[Any], limit: int
     ) -> list[dict[str, Any]]:
-        """Get continue watching list.
-
-        Fetches library items and filters to those with active watch progress.
-        Items are sorted by most recently watched.
-
-        Args:
-            limit: Maximum items to return (default 100 to match Stremio Web)
-
-        Returns:
-            List of continue watching items
-
-        Raises:
-            StremioAuthError: Authentication failed
-            StremioConnectionError: Connection failed
-        """
-        if not self._auth_key:
-            _LOGGER.error("Cannot get continue watching: client not authenticated")
-            raise StremioConnectionError("Client not authenticated")
-
-        _LOGGER.debug("Fetching continue watching list (limit: %d)", limit)
-
-        # Use datastoreGet with all=true to fetch full library items
-        payload = {
-            "authKey": self._auth_key,
-            "collection": COLLECTION_LIBRARY_ITEM,
-            "all": True,
-            "ids": [],
-        }
-        _LOGGER.debug("Sending datastoreGet request for continue watching")
-
-        data = await self._post(
-            STREMIO_DATASTORE_GET_URL, payload, "get continue watching"
-        )
-        library_items = data.get("result", [])
-
-        if not isinstance(library_items, list):
-            library_items = []
-
+        """Derive the continue watching list from raw library items."""
         # Filter items with watch progress (timeWatched > 0)
         watching = [
             item
             for item in library_items
             if isinstance(item, dict)
-            and item.get("state", {}).get("timeWatched", 0) > 0
+            and ((item.get("state") or {}).get("timeWatched") or 0) > 0
         ]
 
         # Sort by most recently watched and limit
@@ -368,11 +316,50 @@ class StremioClient:
         )
         watching = watching[:limit]
 
-        _LOGGER.debug(
-            "Found %d items in continue watching list",
-            len(watching),
-        )
+        _LOGGER.debug("Found %d items in continue watching list", len(watching))
         return self._process_continue_watching(watching)
+
+    async def async_get_library(self) -> list[dict[str, Any]]:
+        """Fetch user's library items.
+
+        Returns:
+            List of library item dictionaries
+
+        Raises:
+            StremioAuthError: Authentication failed
+            StremioConnectionError: Connection failed
+        """
+        raw = await self._async_fetch_raw_library("get library")
+        return self._process_library_items(raw)
+
+    async def async_get_continue_watching(
+        self, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """Get continue watching list, sorted by most recently watched.
+
+        Args:
+            limit: Maximum items to return (default 100 to match Stremio Web)
+
+        Raises:
+            StremioAuthError: Authentication failed
+            StremioConnectionError: Connection failed
+        """
+        raw = await self._async_fetch_raw_library("get continue watching")
+        return self._continue_watching_from(raw, limit)
+
+    async def async_get_library_and_continue_watching(
+        self, limit: int = 100
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Get library and continue watching from a single library download.
+
+        Raises:
+            StremioAuthError: Authentication failed
+            StremioConnectionError: Connection failed
+        """
+        raw = await self._async_fetch_raw_library("get library")
+        return self._process_library_items(raw), self._continue_watching_from(
+            raw, limit
+        )
 
     async def async_get_streams(
         self,
@@ -1286,7 +1273,7 @@ class StremioClient:
                 imdb_id = _id.split(":", 1)[1] if ":" in _id else _id
 
                 # Extract watch state data
-                state = item.get("state", {})
+                state = item.get("state") or {}
                 # Stremio stores times in milliseconds; expose seconds.
                 progress = (
                     int(state.get("timeOffset", state.get("timeWatched", 0)) or 0)
@@ -1367,7 +1354,7 @@ class StremioClient:
                 _id = item.get("_id", "")
                 name = item.get("name", "Unknown")
                 item_type = item.get("type", "unknown")
-                state = item.get("state", {})
+                state = item.get("state") or {}
 
                 # Parse ID
                 imdb_id = _id.split(":", 1)[1] if ":" in _id else _id

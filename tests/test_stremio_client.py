@@ -511,3 +511,37 @@ class TestMillisecondConversion:
 
         state = session.post.call_args.kwargs["json"]["changes"][0]["state"]
         assert state["timeOffset"] == 120000
+
+
+class TestSingleLibraryFetch:
+    """Regression: one datastoreGet per poll serves library and continue watching."""
+
+    @pytest.mark.asyncio
+    async def test_library_and_continue_watching_single_request(self):
+        """Both lists come from one POST; an item with state None does not crash."""
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+
+        raw_items = [
+            {
+                "_id": "tt0000001",
+                "name": "Watching",
+                "type": "movie",
+                "state": {"timeWatched": 5000, "timeOffset": 5000},
+            },
+            {"_id": "tt0000002", "name": "No State", "type": "movie", "state": None},
+        ]
+
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": raw_items})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with patch.object(client, "_get_session", AsyncMock(return_value=session)):
+            library, watching = await client.async_get_library_and_continue_watching()
+
+        assert session.post.call_count == 1
+        assert [i["imdb_id"] for i in library] == ["tt0000001", "tt0000002"]
+        assert [i["imdb_id"] for i in watching] == ["tt0000001"]
+        assert watching[0]["progress"] == 5

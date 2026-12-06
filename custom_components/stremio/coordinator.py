@@ -592,22 +592,18 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 user.get("email") if user else "None",
             )
 
-            # Fetch library items with retry
-            library = await self._async_fetch_with_retry(
-                self.client.async_get_library, "library"
+            # Fetch library and continue watching with one download, with retry
+            library, continue_watching = await self._async_fetch_with_retry(
+                lambda: self.client.async_get_library_and_continue_watching(
+                    limit=DEFAULT_CONTINUE_WATCHING_LIMIT
+                ),
+                "library",
             )
             library = self._normalize_media_items(library, "library")
             _LOGGER.info("Coordinator: Fetched library items count: %d", len(library))
             if library:
                 _LOGGER.debug("Coordinator: First library item: %s", library[0])
 
-            # Fetch continue watching with retry
-            continue_watching = await self._async_fetch_with_retry(
-                lambda: self.client.async_get_continue_watching(
-                    limit=DEFAULT_CONTINUE_WATCHING_LIMIT
-                ),
-                "continue watching",
-            )
             continue_watching = self._normalize_media_items(
                 continue_watching, "continue watching"
             )
