@@ -35,6 +35,13 @@ search_library:
           min: 1
           max: 50
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_streams:
   name: Get Streams
@@ -77,6 +84,13 @@ get_streams:
           min: 1
           max: 100
           mode: box
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_series_metadata:
   name: Get Series Metadata
@@ -87,6 +101,13 @@ get_series_metadata:
       description: The IMDb ID of the TV series.
       required: true
       example: "tt0944947"
+      selector:
+        text:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
       selector:
         text:
 
@@ -111,6 +132,13 @@ add_to_library:
           options:
             - "movie"
             - "series"
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 remove_from_library:
   name: Remove from Library
@@ -123,11 +151,25 @@ remove_from_library:
       example: "tt0903747"
       selector:
         text:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 refresh_library:
   name: Refresh Library
   description: Force a refresh of the Stremio library data.
-  fields: {}
+  fields:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 handover_to_apple_tv:
   name: Handover to Apple TV
@@ -204,6 +246,13 @@ handover_to_apple_tv:
             - "airplay"
             - "direct"
             - "vlc"
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 set_currently_watching:
   name: Set Currently Watching
@@ -495,6 +544,13 @@ browse_catalog:
           min: 1
           max: 100
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 search_catalog:
   name: Search Catalog
@@ -540,6 +596,13 @@ search_catalog:
           min: 1
           max: 100
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_upcoming_episodes:
   name: Get Upcoming Episodes
@@ -556,6 +619,13 @@ get_upcoming_episodes:
           min: 1
           max: 30
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_recommendations:
   name: Get Recommendations
@@ -582,6 +652,13 @@ get_recommendations:
           min: 1
           max: 50
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_similar_content:
   name: Get Similar Content
@@ -605,8 +682,22 @@ get_similar_content:
           min: 1
           max: 30
           mode: slider
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:
 
 get_addons:
   name: Get Addons
   description: Retrieve the list of configured Stremio addons with their details including capabilities, supported types, and catalogs.
-  fields: {}
+  fields:
+    config_entry_id:
+      name: Config Entry ID
+      description: Optional Stremio config entry ID to target in multi-entry setups.
+      required: false
+      example: "test_entry"
+      selector:
+        text:

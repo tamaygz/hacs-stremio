@@ -2,6 +2,8 @@
 
 ## Available Services
 
+Every service accepts an optional `config_entry_id` to target a specific Stremio account; without it, the first configured account is used.
+
 ### stremio.get_streams
 
 Get available stream URLs for a specific content item.

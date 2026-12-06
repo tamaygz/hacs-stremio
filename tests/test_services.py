@@ -308,6 +308,39 @@ class TestAddToLibraryService:
         # Verify refresh was requested
         mock_coordinator.async_request_refresh.assert_called()
 
+    @pytest.mark.asyncio
+    async def test_add_to_library_with_config_entry_id(
+        self, mock_service_hass, mock_coordinator
+    ):
+        """Test add_to_library targets the specified config entry."""
+        primary_client = mock_service_hass.data[DOMAIN]["test_entry"]["client"]
+        second_coordinator = MagicMock()
+        second_coordinator.async_request_refresh = AsyncMock()
+        second_client = AsyncMock()
+        mock_service_hass.data[DOMAIN]["second_entry"] = {
+            "coordinator": second_coordinator,
+            "client": second_client,
+        }
+
+        await async_setup_services(mock_service_hass)
+
+        await mock_service_hass.services.async_call(
+            DOMAIN,
+            SERVICE_ADD_TO_LIBRARY,
+            {
+                "media_id": "tt1234567",
+                "media_type": "movie",
+                "config_entry_id": "second_entry",
+            },
+            blocking=True,
+        )
+
+        second_client.async_add_to_library.assert_called_once_with(
+            "tt1234567", "movie"
+        )
+        second_coordinator.async_request_refresh.assert_called_once()
+        primary_client.async_add_to_library.assert_not_called()
+
 
 class TestRemoveFromLibraryService:
     """Tests for the remove_from_library service."""
