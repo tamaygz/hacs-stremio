@@ -20,6 +20,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_APPLE_TV_ENTITY_ID,
     CONF_PLAYER_SCAN_INTERVAL,
     CONF_POLLING_GATE_ENTITIES,
     DEFAULT_CONTINUE_WATCHING_LIMIT,
@@ -70,6 +71,8 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self._previous_watching: dict[str, Any] | None = None
         self._last_resume_key: tuple[Any, Any, Any] | None = None
+        # Title handed over to the Apple TV; Stremio stops seeing it play
+        self._handover_media_id: str | None = None
         self._previous_library_count: int = 0
         self._previous_series_episodes: dict[str, tuple[int, int]] = (
             {}
@@ -371,6 +374,21 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         task_ref_holder.append(task)
         self._delayed_refresh_task = task
 
+    def _handover_still_playing(self, item: dict[str, Any]) -> bool:
+        """Return True while the handed-over title plays on the Apple TV.
+
+        After a handover Stremio no longer updates lastWatched, so the
+        10-minute window alone would end "playing" mid-film.
+        """
+        entity_id = self.config_entry.options.get(CONF_APPLE_TV_ENTITY_ID)
+        if not entity_id or item.get("imdb_id") != self._handover_media_id:
+            return False
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state in ("playing", "paused", "buffering"):
+            return True
+        self._handover_media_id = None  # Apple TV moved on: stop following it
+        return False
+
     def set_current_media(
         self,
         media_info: dict[str, Any] | None,
@@ -391,6 +409,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if media_info is None:
             _LOGGER.debug("Clearing current media")
+            self._handover_media_id = None
             if self.data:
                 self.data["current_watching"] = None
                 self.async_set_updated_data(self.data)
@@ -421,6 +440,7 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             current_watching.get("season"),
             current_watching.get("episode"),
         )
+        self._handover_media_id = current_watching["imdb_id"]
 
         # Update coordinator data
         if self.data is None:
@@ -609,12 +629,12 @@ class StremioDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # has no progress yet (or no known duration), so 0% still counts.
                 newest, percent = _with_progress(sorted_watching[0])
                 watched_at = dt_util.parse_datetime(newest.get("watched_at") or "")
-                if (
-                    percent < 95
-                    and watched_at
+                recent = bool(
+                    watched_at
                     and dt_util.utcnow() - dt_util.as_utc(watched_at)
                     <= CURRENTLY_WATCHING_WINDOW
-                ):
+                )
+                if percent < 95 and (recent or self._handover_still_playing(newest)):
                     data["current_watching"] = newest
 
                 # Last watched is the most recent item

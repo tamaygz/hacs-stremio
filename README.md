@@ -67,7 +67,7 @@ Entity IDs below are what a new install gets. Installs set up before 0.6.1 keep 
 
 | Entity                                      | Description                                |
 | ------------------------------------------- | ------------------------------------------ |
-| `binary_sensor.stremio_is_watching`         | On while something was watched in Stremio in the last 10 minutes |
+| `binary_sensor.stremio_is_watching`         | On while something was watched in Stremio in the last 10 minutes, or while a handed-over title plays on the configured Apple TV entity |
 | `binary_sensor.stremio_has_continue_watching` | On when there are items to continue watching |
 | `binary_sensor.stremio_series_in_progress`  | On when any series is in your continue watching list (not a new-release alert) |
 

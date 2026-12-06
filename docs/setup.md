@@ -71,7 +71,7 @@ After setup, the following entities are created:
 
 ### Binary Sensors
 
-- `binary_sensor.stremio_is_watching` - On while something was watched in Stremio in the last 10 minutes
+- `binary_sensor.stremio_is_watching` - On while something was watched in Stremio in the last 10 minutes, or while a handed-over title plays on the configured Apple TV entity
 - `binary_sensor.stremio_has_continue_watching` - On when there are items to continue watching
 - `binary_sensor.stremio_series_in_progress` - On when any series is in continue watching (existing installs: `binary_sensor.stremio_has_new_episodes`)
 

@@ -11,6 +11,7 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from custom_components.stremio.const import (
+    CONF_APPLE_TV_ENTITY_ID,
     DEFAULT_PLAYER_SCAN_INTERVAL,
     EVENT_RESUME_AVAILABLE,
 )
@@ -265,6 +266,40 @@ async def test_coordinator_just_started_title_is_current(
     assert (current is not None and current["imdb_id"] == "tt0000002") is is_current
     if not is_current:
         assert current is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tv_state", "is_current"), [("playing", True), ("idle", False)])
+async def test_handed_over_title_stays_current_while_apple_tv_plays(
+    hass: HomeAssistant, mock_config_entry, tv_state, is_current
+):
+    """Stremio stops updating lastWatched after a handover; the Apple TV state decides."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, CONF_APPLE_TV_ENTITY_ID: "media_player.living_room"},
+    )
+    hass.states.async_set("media_player.living_room", tv_state)
+    item = {
+        "title": "Handed Over",
+        "type": "movie",
+        "progress": 0,
+        "duration": 7200,
+        "imdb_id": "tt0000003",
+        "watched_at": (dt_util.utcnow() - timedelta(minutes=40)).isoformat(),
+    }
+    mock_client = AsyncMock()
+    mock_client.async_get_user = AsyncMock(return_value=MOCK_USER_DATA)
+    mock_client.async_get_library_and_continue_watching = AsyncMock(
+        return_value=([], [item])
+    )
+    coordinator = StremioDataUpdateCoordinator(
+        hass=hass, client=mock_client, entry=mock_config_entry
+    )
+    coordinator.set_current_media({"title": "Handed Over", "imdb_id": "tt0000003"})
+
+    data = await coordinator._async_update_data()
+
+    assert (data["current_watching"] is not None) is is_current
 
 
 @pytest.mark.asyncio
