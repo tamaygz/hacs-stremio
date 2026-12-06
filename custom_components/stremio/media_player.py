@@ -480,6 +480,8 @@ class StremioMediaPlayer(
             Tuple of (stream_url, title, media_info) or (None, None, {}) if not found
         """
         media_info: dict[str, Any] = {}
+        # Multi-account browser ids start with "<entry_id>/"; the picked URL is in the fragment
+        _, identifier = StremioMediaSource(self.hass)._split_entry(identifier)
 
         # Fragment is the quoted stream URL picked in the browser, or a legacy index
         stream_index: int = 0

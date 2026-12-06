@@ -7,6 +7,7 @@ Stremio library content through Home Assistant's Media Browser panel.
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -18,6 +19,7 @@ from homeassistant.components.media_source import (
     PlayMedia,
     Unresolvable,
 )
+from homeassistant.components.media_source.const import URI_SCHEME
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_SHOW_COPY_URL, DEFAULT_SHOW_COPY_URL, DOMAIN
@@ -46,6 +48,19 @@ SERIES_GENRES_IDENTIFIER = "series_genres"
 RECOMMENDED_IDENTIFIER = "recommended"
 SIMILAR_IDENTIFIER = "similar"
 
+# Config entry the current browse/resolve call works on (None = first entry).
+# A ContextVar, not an attribute: concurrent calls on one source must not clash.
+_CURRENT_ENTRY: ContextVar[str | None] = ContextVar("stremio_entry", default=None)
+
+
+def _prefix_identifiers(node: BrowseMediaSource, entry_id: str) -> None:
+    """Prefix every identifier in a browse tree with the account's entry_id."""
+    if node.identifier and not node.identifier.startswith(f"{entry_id}/"):
+        node.identifier = f"{entry_id}/{node.identifier}"
+        node.media_content_id = f"{URI_SCHEME}{node.domain or ''}/{node.identifier}"
+    for child in node.children or []:
+        _prefix_identifiers(child, entry_id)
+
 
 async def async_get_media_source(hass: HomeAssistant) -> StremioMediaSource:
     """Set up Stremio media source."""
@@ -63,6 +78,17 @@ class StremioMediaSource(MediaSource):
         self.hass = hass
 
     async def async_resolve_media(self, item: MediaSourceItem) -> PlayMedia:
+        """Resolve a media item, on the account named by its entry_id prefix."""
+        if not item.identifier:
+            raise Unresolvable("No media identifier provided")
+        entry_id, identifier = self._split_entry(item.identifier)
+        token = _CURRENT_ENTRY.set(entry_id)
+        try:
+            return await self._async_resolve(identifier)
+        finally:
+            _CURRENT_ENTRY.reset(token)
+
+    async def _async_resolve(self, identifier: str) -> PlayMedia:
         """Resolve a media item to a playable URL.
 
         Args:
@@ -74,10 +100,6 @@ class StremioMediaSource(MediaSource):
         Raises:
             Unresolvable: If the media cannot be resolved
         """
-        identifier = item.identifier
-        if not identifier:
-            raise Unresolvable("No media identifier provided")
-
         # Handle copyurl: identifiers - these fire an event, not play media
         if identifier.startswith("copyurl:"):
             stream_url = identifier[8:]  # Remove "copyurl:" prefix
@@ -102,18 +124,7 @@ class StremioMediaSource(MediaSource):
                 raise Unresolvable("No playable stream URL available")
             return PlayMedia(url=stream_url, mime_type=self._get_mime_type(stream_url, {}))
 
-        # Get coordinator from hass.data
-        entries = self.hass.data.get(DOMAIN, {})
-        if not entries:
-            raise Unresolvable("Stremio integration not configured")
-
-        # Get the first available coordinator
-        coordinator = None
-        for entry_id, entry_data in entries.items():
-            if "coordinator" in entry_data:
-                coordinator = entry_data["coordinator"]
-                break
-
+        coordinator = self._get_coordinator()
         if coordinator is None:
             raise Unresolvable("Stremio coordinator not available")
 
@@ -178,15 +189,29 @@ class StremioMediaSource(MediaSource):
         self,
         item: MediaSourceItem,
     ) -> BrowseMediaSource:
+        """Browse Stremio media; with several accounts, one folder per account."""
+        entry_id, identifier = self._split_entry(item.identifier or ROOT_IDENTIFIER)
+        multi = len(self._entry_ids()) > 1
+        if multi and entry_id is None and identifier == ROOT_IDENTIFIER:
+            return self._build_accounts_browse()
+        token = _CURRENT_ENTRY.set(entry_id)
+        try:
+            result = await self._async_browse(identifier)
+        finally:
+            _CURRENT_ENTRY.reset(token)
+        if multi and entry_id:
+            _prefix_identifiers(result, entry_id)
+        return result
+
+    async def _async_browse(self, identifier: str) -> BrowseMediaSource:
         """Browse Stremio media library.
 
         Args:
-            item: The MediaSourceItem representing the current browse location
+            identifier: Browse location, without any entry_id prefix
 
         Returns:
             BrowseMediaSource with browsable content
         """
-        identifier = item.identifier or ROOT_IDENTIFIER
         # copyurl: identifiers carry a raw stream URL: never log it
         if not identifier.startswith("copyurl:"):
             _LOGGER.debug("Browsing media with identifier: %s", identifier)
@@ -283,6 +308,34 @@ class StremioMediaSource(MediaSource):
             return self._build_error_browse(
                 identifier, "Error", f"Failed to load: {err}"
             )
+
+    def _build_accounts_browse(self) -> BrowseMediaSource:
+        """Build the root listing one folder per Stremio account."""
+        children = []
+        for entry_id in self._entry_ids():
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            children.append(
+                BrowseMediaSource(
+                    domain=DOMAIN,
+                    identifier=f"{entry_id}/{ROOT_IDENTIFIER}",
+                    media_class=MediaClass.DIRECTORY,
+                    media_content_type="",
+                    title=entry.title if entry else entry_id,
+                    can_play=False,
+                    can_expand=True,
+                )
+            )
+        return BrowseMediaSource(
+            domain=DOMAIN,
+            identifier=ROOT_IDENTIFIER,
+            media_class=MediaClass.DIRECTORY,
+            media_content_type="",
+            title="Stremio",
+            can_play=False,
+            can_expand=True,
+            thumbnail="https://www.stremio.com/website/stremio-logo-small.png",
+            children=children,
+        )
 
     def _build_root_browse(self) -> BrowseMediaSource:
         """Build root level browse menu."""
@@ -1695,22 +1748,38 @@ class StremioMediaSource(MediaSource):
             ],
         )
 
+    def _entry_ids(self) -> list[str]:
+        """Ids of the loaded Stremio entries, in setup order."""
+        return [
+            entry_id
+            for entry_id, entry_data in self.hass.data.get(DOMAIN, {}).items()
+            if isinstance(entry_data, dict) and "coordinator" in entry_data
+        ]
+
+    def _split_entry(self, identifier: str) -> tuple[str | None, str]:
+        """Split a leading loaded '<entry_id>/' off an identifier."""
+        head, _, rest = identifier.partition("/")
+        if head in self._entry_ids():
+            return head, rest or ROOT_IDENTIFIER
+        return None, identifier
+
+    def _current_entry_id(self) -> str | None:
+        """Entry of the current call, else the first loaded entry."""
+        entry_ids = self._entry_ids()
+        entry_id = _CURRENT_ENTRY.get()
+        if entry_id in entry_ids:
+            return entry_id
+        return entry_ids[0] if entry_ids else None
+
     def _get_coordinator(self):
-        """Get the Stremio coordinator from hass.data."""
-        entries = self.hass.data.get(DOMAIN, {})
-        for entry_id, entry_data in entries.items():
-            if isinstance(entry_data, dict) and "coordinator" in entry_data:
-                return entry_data["coordinator"]
-        return None
+        """Get the coordinator of the current call's Stremio entry."""
+        entry_id = self._current_entry_id()
+        return self.hass.data[DOMAIN][entry_id]["coordinator"] if entry_id else None
 
     def _get_config_entry(self):
-        """Get the first Stremio config entry."""
-        entries = self.hass.data.get(DOMAIN, {})
-        for entry_id, entry_data in entries.items():
-            if isinstance(entry_data, dict):
-                # Return the config entry from hass.config_entries
-                return self.hass.config_entries.async_get_entry(entry_id)
-        return None
+        """Get the config entry of the current call's Stremio entry."""
+        entry_id = self._current_entry_id()
+        return self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
 
     def _should_show_copy_url(self) -> bool:
         """Check if Copy URL option should be shown in media browser."""
