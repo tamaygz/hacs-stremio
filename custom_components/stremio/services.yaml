@@ -248,6 +248,19 @@ handover_to_apple_tv:
             - "airplay"
             - "direct"
             - "vlc"
+    wake_delay:
+      name: Wake delay
+      description: >-
+        Seconds to wait after a sleeping Apple TV reports awake before launching
+        VLC. If VLC doesn't open within 8 s the link is resent (up to 2 times).
+      required: false
+      default: 3
+      example: 5
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: s
     config_entry_id:
       name: Config Entry ID
       description: Optional Stremio config entry ID to target in multi-entry setups.

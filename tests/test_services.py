@@ -485,6 +485,28 @@ class TestHandoverTargetResolution:
         )
 
 
+    @pytest.mark.asyncio
+    async def test_wake_delay_passed_to_handover(
+        self, mock_service_hass, mock_coordinator
+    ):
+        """wake_delay from the service call reaches the handover manager."""
+        mock_coordinator.data = {"current_watching": None}
+        mock_service_hass.states.async_set("media_player.living_room", "idle")
+        await async_setup_services(mock_service_hass)
+
+        manager = await self._call_handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.mkv",
+                "method": "vlc",
+                "wake_delay": 25,
+            },
+        )
+
+        assert manager.handover.call_args.kwargs["wake_delay"] == 25
+
+
 class TestServiceRegistration:
     """Tests for service registration."""
 

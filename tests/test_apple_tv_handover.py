@@ -13,6 +13,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.stremio.apple_tv_handover import (
+    VLC_APP_ID,
+    VLC_LAUNCH_CHECK,
+    VLC_LAUNCH_RETRIES,
     HandoverError,
     HandoverManager,
     HandoverMethod,
@@ -245,24 +248,133 @@ class TestRecommendedMethod:
             )
 
 
+def _vlc_hass(states):
+    """Hass mock whose entity state walks through `states` on each read.
+
+    Each entry is a state string or a (state, app_id) tuple.
+    """
+    hass = MagicMock()
+    seq = iter(states)
+    last = {"value": states[-1]}
+
+    def _get(_entity_id):
+        try:
+            last["value"] = next(seq)
+        except StopIteration:
+            pass
+        value = last["value"]
+        state, app_id = value if isinstance(value, tuple) else (value, None)
+        return MagicMock(state=state, attributes={"app_id": app_id})
+
+    hass.states.get.side_effect = _get
+    hass.services.async_call = AsyncMock()
+    return hass
+
+
 class TestHandoverViaVlcErrors:
-    """A failed VLC launch names the target but never the link."""
+    """VLC handover failures name the target but never the link."""
 
     async def test_error_has_entity_but_no_url(self, caplog):
-        hass = MagicMock()
-        hass.states.get.return_value = MagicMock(state="idle")
-        hass.services.async_call = AsyncMock(
-            side_effect=RuntimeError(
-                "Could not resolve ['vlc-x-callback://x-callback-url/stream?url=SECRET']"
-            )
+        hass = _vlc_hass(["idle"])
+        hass.services.async_call.side_effect = RuntimeError(
+            "Could not resolve ['vlc-x-callback://x-callback-url/stream?url=SECRET']"
         )
         caplog.set_level(logging.DEBUG, logger=HANDOVER_LOGGER)
-
         with pytest.raises(HandoverError) as err:
             await HandoverManager(hass).handover_via_vlc(
                 "media_player.media_apple_tv", "https://debrid.example/SECRET/a.mkv"
             )
-
-        assert "SECRET" not in str(err.value)
+        assert "media_player.media_apple_tv" in str(err.value)
         assert "://" not in str(err.value)
+        assert "SECRET" not in str(err.value)
         assert "SECRET" not in caplog.text
+
+
+class TestHandoverViaVlcWake:
+    """A sleeping Apple TV is woken, and VLC waits for it to settle."""
+
+    async def test_awake_apple_tv_is_not_turned_on(self):
+        hass = _vlc_hass(["idle"])
+        with patch("asyncio.sleep", AsyncMock()) as sleep:
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv", "https://files.example/a.mp4"
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services == ["play_media"]
+        sleep.assert_not_called()
+
+    async def test_sleeping_apple_tv_is_woken_before_vlc(self):
+        # off on the initial check, off once while waking, awake, then VLC opens
+        hass = _vlc_hass(["off", "off", "idle", ("playing", VLC_APP_ID)])
+        with patch("asyncio.sleep", AsyncMock()) as sleep:
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv",
+                "https://files.example/a.mp4",
+                wake_delay=3,
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services == ["turn_on", "play_media"]
+        # one poll second while still off, the settle delay, one VLC check
+        assert [c.args[0] for c in sleep.call_args_list] == [1, 3, 1]
+
+    @pytest.mark.parametrize("between", ["unavailable", "unknown"])
+    async def test_keeps_waiting_through_indeterminate_states(self, between):
+        # turn_on often drops the entity to unavailable while it reconnects;
+        # that isn't "awake", so keep polling until it really is
+        hass = _vlc_hass(["off", between, between, "idle", ("playing", VLC_APP_ID)])
+        with patch("asyncio.sleep", AsyncMock()) as sleep:
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv",
+                "https://files.example/a.mp4",
+                wake_delay=3,
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services == ["turn_on", "play_media"]
+        # two poll seconds while indeterminate, the settle delay, one VLC check
+        assert [c.args[0] for c in sleep.call_args_list] == [1, 1, 3, 1]
+
+    async def test_launch_resent_when_vlc_does_not_open(self):
+        # awake, but tvOS drops the first launch; VLC opens after the resend
+        hass = _vlc_hass(
+            ["off", "idle"] + ["idle"] * VLC_LAUNCH_CHECK + [("playing", VLC_APP_ID)]
+        )
+        with patch("asyncio.sleep", AsyncMock()):
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv", "https://files.example/a.mp4"
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services == ["turn_on", "play_media", "play_media"]
+
+    async def test_launch_retries_are_limited(self):
+        hass = _vlc_hass(["off", "idle"])
+        with patch("asyncio.sleep", AsyncMock()):
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv", "https://files.example/a.mp4"
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services == ["turn_on"] + ["play_media"] * (1 + VLC_LAUNCH_RETRIES)
+
+    async def test_wake_timeout_still_tries_vlc(self, caplog):
+        hass = _vlc_hass(["standby"])
+        caplog.set_level(logging.WARNING, logger=HANDOVER_LOGGER)
+        with patch("asyncio.sleep", AsyncMock()), patch(
+            "custom_components.stremio.apple_tv_handover.WAKE_TIMEOUT", 0
+        ):
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv",
+                "https://files.example/a.mp4",
+                wake_delay=0,
+            )
+        services = [c.args[1] for c in hass.services.async_call.call_args_list]
+        assert services[:2] == ["turn_on", "play_media"]
+        assert "isn't reporting awake" in caplog.text
+
+    async def test_turn_on_failure_has_no_url(self):
+        hass = _vlc_hass(["off"])
+        hass.services.async_call.side_effect = RuntimeError("boom https://x.example/T")
+        with pytest.raises(HandoverError) as err:
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv", "https://files.example/a.mp4"
+            )
+        assert "Could not turn on" in str(err.value)
+        assert "://" not in str(err.value)

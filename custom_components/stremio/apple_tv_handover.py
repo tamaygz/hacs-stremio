@@ -27,6 +27,21 @@ from .url_helpers import redact_url, safe_error
 
 _LOGGER = logging.getLogger(__name__)
 
+# Apple TV states that mean the box is asleep and must be woken before VLC can launch
+APPLE_TV_ASLEEP_STATES = ("off", "standby")
+# States that say nothing about whether the box is awake (e.g. reconnecting after
+# turn_on); keep waiting rather than launching VLC into a sleeping Apple TV
+APPLE_TV_UNKNOWN_STATES = ("unavailable", "unknown")
+# Seconds to wait for the Apple TV to report it is awake after turn_on
+WAKE_TIMEOUT = 30
+# Seconds to let tvOS settle after waking before launching VLC
+DEFAULT_WAKE_DELAY = 3
+# After a wake, seconds to wait for VLC to come to the front before resending
+VLC_LAUNCH_CHECK = 8
+# Extra launch attempts after a wake (tvOS can drop a launch while waking)
+VLC_LAUNCH_RETRIES = 2
+VLC_APP_ID = "org.videolan.vlc-ios"
+
 # Try to import pyatv, but handle if not installed or incompatible
 try:
     import pyatv
@@ -467,14 +482,20 @@ class HandoverManager:
         stream_url: str,
         title: str | None = None,
         subtitle_url: str | None = None,
+        wake_delay: float = DEFAULT_WAKE_DELAY,
     ) -> bool:
         """Send a stream to Apple TV's VLC app via a vlc-x-callback link.
+
+        If the Apple TV is asleep it is turned on first, and VLC is launched
+        once it reports awake plus wake_delay seconds (tvOS ignores app
+        launches while it is still waking).
 
         Args:
             device_entity_id: Entity ID of the target media player
             stream_url: URL of the stream to play
             title: Optional title for display
             subtitle_url: Optional subtitle file URL
+            wake_delay: Seconds to wait after waking before launching VLC
 
         Returns:
             True if the command was sent (but playback may not start)
@@ -505,28 +526,92 @@ class HandoverManager:
                 "in Home Assistant's Entities page."
             )
 
+        woke = state.state in APPLE_TV_ASLEEP_STATES
+        if woke:
+            await self._wake_apple_tv(device_entity_id, wake_delay)
+
         try:
             vlc_url = self.generate_vlc_deep_link(stream_url, title, subtitle_url)
-
-            # Use media_player.play_media to open VLC with the stream
-            # The Apple TV integration will handle opening VLC via deep link
-            await self.hass.services.async_call(
-                "media_player",
-                "play_media",
-                {
-                    "entity_id": device_entity_id,
-                    "media_content_type": "url",
-                    "media_content_id": vlc_url,
-                },
-                blocking=True,
-            )
+            # A freshly woken Apple TV can ignore the first launch; check VLC came
+            # up and resend rather than waiting a long fixed time
+            attempts = 1 + (VLC_LAUNCH_RETRIES if woke else 0)
+            for attempt in range(1, attempts + 1):
+                # The Apple TV integration opens VLC via the deep link
+                await self.hass.services.async_call(
+                    "media_player",
+                    "play_media",
+                    {
+                        "entity_id": device_entity_id,
+                        "media_content_type": "url",
+                        "media_content_id": vlc_url,
+                    },
+                    blocking=True,
+                )
+                if not woke or await self._wait_for_vlc(device_entity_id):
+                    break
+                if attempt < attempts:
+                    _LOGGER.info(
+                        "VLC didn't open on '%s' after waking; resending (%d/%d)",
+                        device_entity_id,
+                        attempt + 1,
+                        attempts,
+                    )
 
             _LOGGER.info("Successfully sent VLC deep link to '%s'", device_entity_id)
             return True
 
         except Exception as err:
-            _LOGGER.error("VLC handover failed: %s", safe_error(err))
-            raise HandoverError(f"VLC handover failed: {safe_error(err)}") from err
+            _LOGGER.error(
+                "VLC handover to '%s' failed: %s", device_entity_id, safe_error(err)
+            )
+            raise HandoverError(
+                f"VLC handover to '{device_entity_id}' failed: {safe_error(err)}"
+            ) from err
+
+    async def _wait_for_vlc(self, device_entity_id: str) -> bool:
+        """True once VLC is the app in front on the Apple TV."""
+        for _ in range(VLC_LAUNCH_CHECK):
+            await asyncio.sleep(1)
+            state = self.hass.states.get(device_entity_id)
+            if state is not None and state.attributes.get("app_id") == VLC_APP_ID:
+                return True
+        return False
+
+    async def _wake_apple_tv(self, device_entity_id: str, wake_delay: float) -> None:
+        """Turn on a sleeping Apple TV and wait until it can launch apps."""
+        _LOGGER.info("Apple TV '%s' is asleep; turning it on", device_entity_id)
+        try:
+            await self.hass.services.async_call(
+                "media_player",
+                "turn_on",
+                {"entity_id": device_entity_id},
+                blocking=True,
+            )
+        except Exception as err:
+            raise HandoverError(
+                f"Could not turn on '{device_entity_id}': {safe_error(err)}"
+            ) from err
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + WAKE_TIMEOUT
+        while loop.time() < deadline:
+            state = self.hass.states.get(device_entity_id)
+            if state is not None and state.state not in (
+                *APPLE_TV_ASLEEP_STATES,
+                *APPLE_TV_UNKNOWN_STATES,
+            ):
+                break
+            await asyncio.sleep(1)
+        else:
+            _LOGGER.warning(
+                "Apple TV '%s' isn't reporting awake after %ss; trying VLC anyway",
+                device_entity_id,
+                WAKE_TIMEOUT,
+            )
+
+        if wake_delay > 0:
+            _LOGGER.debug("Waiting %ss for '%s' to settle", wake_delay, device_entity_id)
+            await asyncio.sleep(wake_delay)
 
     async def handover_direct(
         self,
@@ -652,6 +737,7 @@ class HandoverManager:
         method: HandoverMethod | str = HandoverMethod.AUTO,
         title: str | None = None,
         subtitle_url: str | None = None,
+        wake_delay: float = DEFAULT_WAKE_DELAY,
     ) -> dict[str, Any]:
         """Perform handover to Apple TV using the specified method.
 
@@ -663,6 +749,7 @@ class HandoverManager:
             method: Handover method to use
             title: Optional title for display
             subtitle_url: Optional subtitle URL
+            wake_delay: Seconds to wait after waking a sleeping Apple TV (VLC only)
 
         Returns:
             Dictionary with handover result info
@@ -720,7 +807,9 @@ class HandoverManager:
             self._require_apple_tv_entity(entity_id)
 
             if method == HandoverMethod.VLC:
-                await self.handover_via_vlc(entity_id, stream_url, title, subtitle_url)
+                await self.handover_via_vlc(
+                    entity_id, stream_url, title, subtitle_url, wake_delay
+                )
                 result["success"] = True
                 result["method"] = "vlc"
                 result["entity_id"] = entity_id

@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .apple_tv_handover import HandoverError, HandoverManager
+from .apple_tv_handover import DEFAULT_WAKE_DELAY, HandoverError, HandoverManager
 from .const import (
     CONF_APPLE_TV_CREDENTIALS,
     CONF_APPLE_TV_DEVICE,
@@ -97,6 +97,7 @@ async def async_handover(
     episode: int | None = None,
     method: str | None = None,
     media_info: dict[str, Any] | None = None,
+    wake_delay: float = DEFAULT_WAKE_DELAY,
 ) -> None:
     """Hand a stream over to an Apple TV and record it as now playing.
 
@@ -105,6 +106,7 @@ async def async_handover(
     an explicit device_id that doesn't exist is an error, never a fallback.
     media_info (title, poster, progress...) is what gets recorded as now playing;
     without it a minimal one is built from media_id/type/season/episode.
+    wake_delay is how long VLC waits after waking a sleeping Apple TV.
 
     Raises:
         ServiceValidationError: Nothing to hand over.
@@ -218,6 +220,7 @@ async def async_handover(
             stream_url=stream_url,
             method=chosen_method,
             title=title,
+            wake_delay=wake_delay,
         )
     except HandoverError as err:
         raise HomeAssistantError(f"Handover failed: {safe_error(err)}") from err
