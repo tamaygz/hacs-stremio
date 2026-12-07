@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
 )
 from .stremio_client import StremioAuthError, StremioClient, StremioConnectionError
+from .url_helpers import safe_error
 
 if TYPE_CHECKING:
     from .coordinator import StremioDataUpdateCoordinator
@@ -100,7 +101,8 @@ async def async_handover(
     """Hand a stream over to an Apple TV and record it as now playing.
 
     Without media_id/stream_url the coordinator's current_watching item is used.
-    Without device_id the target comes from the entry options or discovery.
+    Without device_id the target comes from the entry options or discovery;
+    an explicit device_id that doesn't exist is an error, never a fallback.
     media_info (title, poster, progress...) is what gets recorded as now playing;
     without it a minimal one is built from media_id/type/season/episode.
 
@@ -112,6 +114,20 @@ async def async_handover(
     chosen_method: str = method or options.get(
         CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
     )
+
+    if (
+        device_id is not None
+        and device_id.startswith("media_player.")
+        and hass.states.get(device_id) is None
+    ):
+        # Never fall back to another TV for an explicit target (a typo or a
+        # renamed entity): the stream would play somewhere unexpected
+        raise ServiceValidationError(
+            f"Apple TV entity {device_id} not found",
+            translation_domain=DOMAIN,
+            translation_key="apple_tv_entity_not_found",
+            translation_placeholders={"entity_id": device_id},
+        )
 
     media_info = media_info or {
         "imdb_id": media_id,
@@ -163,7 +179,9 @@ async def async_handover(
                 episode=episode,
             )
         except StremioConnectionError as err:
-            raise HomeAssistantError(f"Failed to get stream URL: {err}") from err
+            raise HomeAssistantError(
+                f"Failed to get stream URL: {safe_error(err)}"
+            ) from err
         if streams:
             stream_url = streams[0].get("url")
 
@@ -202,7 +220,7 @@ async def async_handover(
             title=title,
         )
     except HandoverError as err:
-        raise HomeAssistantError(f"Handover failed: {err}") from err
+        raise HomeAssistantError(f"Handover failed: {safe_error(err)}") from err
     _LOGGER.info("Handover result: %s", result)
 
     coordinator.set_current_media(media_info, stream_url)

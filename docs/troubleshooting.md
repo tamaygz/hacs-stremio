@@ -40,7 +40,7 @@
 1. Ensure Apple TV integration is set up
 2. Verify Apple TV is on the same network
 3. Check if Apple TV is powered on
-4. For VLC method, ensure VLC app is installed on Apple TV
+4. For VLC (and `auto` with MKV/WebM streams): VLC must be installed on the Apple TV, and the Apple TV paired with the Companion protocol in the Apple TV integration. See [VLC handover](configuration.md#vlc-handover)
 5. Try switching handover method in options
 
 ## Debug Logging
