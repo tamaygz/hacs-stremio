@@ -72,10 +72,13 @@ class StremioContinueWatchingCard extends LitElement {
 
       .filter-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
       }
 
       .filter-select {
+        min-width: 0;
+        max-width: 100%;
         padding: 6px 10px;
         border: 1px solid var(--divider-color);
         border-radius: 4px;
@@ -86,7 +89,7 @@ class StremioContinueWatchingCard extends LitElement {
 
       .items-grid {
         display: grid;
-        grid-template-columns: repeat(var(--grid-columns, 4), 1fr);
+        grid-template-columns: repeat(auto-fill, minmax(max(90px, calc((100% - (var(--grid-columns, 4) - 1) * 12px) / var(--grid-columns, 4))), 1fr));
         gap: 12px;
         padding: 16px;
         overflow-y: auto;
@@ -114,7 +117,6 @@ class StremioContinueWatchingCard extends LitElement {
 
       @media (max-width: 768px) {
         .items-grid {
-          grid-template-columns: repeat(var(--grid-columns, 3), 1fr);
           gap: 8px;
           padding: 12px;
         }
@@ -127,11 +129,13 @@ class StremioContinueWatchingCard extends LitElement {
         min-width: 0; /* Allow grid item to shrink smaller than content */
       }
 
-      .item:hover {
-        transform: scale(1.05);
+      @media (hover: hover) {
+        .item:hover {
+          transform: scale(1.05);
+        }
       }
 
-      .item:focus {
+      .item:focus-visible {
         outline: 2px solid var(--primary-color);
         outline-offset: 2px;
         transform: scale(1.05);
@@ -333,6 +337,8 @@ class StremioContinueWatchingCard extends LitElement {
 
       .detail-info {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .detail-info h3 {
@@ -381,8 +387,7 @@ class StremioContinueWatchingCard extends LitElement {
       }
 
       .detail-button {
-        flex: 1;
-        min-width: 0;
+        flex: 1 1 auto;
         padding: 8px 10px;
         border: none;
         border-radius: 4px;
@@ -425,6 +430,12 @@ class StremioContinueWatchingCard extends LitElement {
         font-weight: 500;
         font-size: 0.95em;
         margin: 4px 0;
+      }
+      /* Touch devices: iOS zooms the page when focusing inputs under 16px */
+      @media (pointer: coarse) {
+        input, select {
+          font-size: 16px;
+        }
       }
     `;
   }

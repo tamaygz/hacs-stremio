@@ -71,6 +71,7 @@ class StremioStreamDialog extends LitElement {
         max-width: 500px;
         width: 95%;
         max-height: 80vh;
+        max-height: 85dvh;
         overflow: hidden;
         display: flex;
         flex-direction: column;
@@ -88,10 +89,13 @@ class StremioStreamDialog extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
       }
 
       .dialog-header h3 {
         margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 1.1em;
         color: var(--primary-text-color);
       }
@@ -100,7 +104,8 @@ class StremioStreamDialog extends LitElement {
         background: none;
         border: none;
         cursor: pointer;
-        padding: 4px;
+        padding: 8px;
+        flex-shrink: 0;
         border-radius: 50%;
         display: flex;
         align-items: center;
@@ -118,6 +123,7 @@ class StremioStreamDialog extends LitElement {
       .dialog-content {
         padding: 16px 20px;
         overflow-y: auto;
+        overscroll-behavior: contain;
         flex: 1;
       }
 
@@ -150,7 +156,7 @@ class StremioStreamDialog extends LitElement {
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
-        word-break: break-word;
+        overflow-wrap: anywhere;
         line-height: 1.3;
       }
 
@@ -171,7 +177,8 @@ class StremioStreamDialog extends LitElement {
         padding: 2px 6px;
         border-radius: 4px;
         font-size: 0.85em;
-        white-space: nowrap;
+        max-width: 100%;
+        overflow-wrap: anywhere;
       }
 
       .stream-meta-item ha-icon {
@@ -181,6 +188,7 @@ class StremioStreamDialog extends LitElement {
       .stream-actions {
         display: flex;
         gap: 8px;
+        flex-shrink: 0;
       }
 
       .action-btn {
@@ -259,6 +267,41 @@ class StremioStreamDialog extends LitElement {
 
       .quality-badge.uhd {
         background: #9c27b0;
+      }
+
+      /* Phones: bottom sheet, actions below the stream text */
+      @media (max-width: 480px) {
+        .overlay {
+          align-items: flex-end;
+        }
+
+        .dialog {
+          width: 100%;
+          max-width: none;
+          border-radius: 12px 12px 0 0;
+          padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        .dialog-header,
+        .dialog-content {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+
+        .stream-item {
+          flex-direction: column;
+          align-items: stretch;
+        }
+
+        .stream-name {
+          -webkit-line-clamp: 3;
+        }
+
+        .stream-actions .action-btn {
+          flex: 1;
+          justify-content: center;
+          padding: 10px 12px;
+        }
       }
     `;
   }
