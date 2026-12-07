@@ -34,6 +34,7 @@ class StremioStreamDialog extends LitElement {
       streams: { type: Array },
       appleTvEntity: { type: String },
       showCopy: { type: Boolean },
+      resumePosition: { type: Number },
       _loading: { type: Boolean },
       _copiedIndex: { type: Number },
       _handingOver: { type: Boolean },
@@ -92,7 +93,8 @@ class StremioStreamDialog extends LitElement {
         justify-content: space-between;
       }
 
-      .handover-status {
+      .handover-status,
+      .resume-hint {
         display: flex;
         align-items: center;
         gap: 10px;
@@ -112,6 +114,12 @@ class StremioStreamDialog extends LitElement {
       .action-btn[disabled] {
         opacity: 0.5;
         cursor: progress;
+      }
+
+      .resume-hint ha-icon {
+        --mdc-icon-size: 20px;
+        color: var(--primary-color);
+        flex: none;
       }
 
       .dialog-header h3 {
@@ -292,6 +300,7 @@ class StremioStreamDialog extends LitElement {
     this.open = false;
     this.streams = [];
     this.showCopy = true;
+    this.resumePosition = 0;
     this._loading = false;
     this._copiedIndex = -1;
     this._handingOver = false;
@@ -473,6 +482,16 @@ class StremioStreamDialog extends LitElement {
             </button>
           </div>
 
+          ${this.resumePosition >= 30 ? html`
+            <div class="resume-hint" role="note">
+              <ha-icon icon="mdi:history"></ha-icon>
+              <span>
+                Last stopped at <b>${this._formatPosition(this.resumePosition)}</b>.
+                VLC starts from the beginning, so skip ahead once it's playing.
+              </span>
+            </div>
+          ` : ''}
+
           ${this._handingOver ? html`
             <div class="handover-status" role="status" aria-live="polite">
               <ha-circular-progress active size="small"></ha-circular-progress>
@@ -487,6 +506,14 @@ class StremioStreamDialog extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  _formatPosition(seconds) {
+    const total = Math.floor(seconds);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = String(total % 60).padStart(2, '0');
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
   }
 
   _renderLoading() {
@@ -736,6 +763,7 @@ window.StremioStreamDialog = {
   /**
    * @param {object} [options]
    * @param {boolean} [options.showCopy=true] Show the Copy URL button
+   * @param {number} [options.resumePosition] Seconds where playback last stopped
    */
   show(hass, mediaItem, streams, appleTvEntity, options = {}) {
     let dialog = document.querySelector('stremio-stream-dialog');
@@ -748,6 +776,7 @@ window.StremioStreamDialog = {
     dialog.streams = streams || [];
     dialog.appleTvEntity = appleTvEntity;
     dialog.showCopy = options.showCopy !== false;
+    dialog.resumePosition = options.resumePosition || 0;
     dialog.open = true;
     return dialog;
   },
