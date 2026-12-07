@@ -662,6 +662,39 @@ class TestTempItems:
         session.post.assert_not_called()
 
 
+class TestFinishedLeavesContinueWatching:
+    """A title the tracker finishes (mark_watched) drops out of Continue Watching."""
+
+    @pytest.mark.asyncio
+    async def test_finished_title_not_listed(self):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+        stored = {
+            "_id": "tt1",
+            "type": "movie",
+            "removed": True,
+            "temp": True,
+            "state": {"timeOffset": 2400000, "duration": 2700000},
+        }
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(
+                client, "async_find_existing_item", AsyncMock(return_value=stored)
+            ),
+        ):
+            assert client._continue_watching_from([stored], 10)
+            await client.async_mark_watched("tt1", progress=2600, duration=2700)
+
+        written = session.post.call_args.kwargs["json"]["changes"][0]
+        assert written["state"]["timeOffset"] == 0
+        assert client._continue_watching_from([written], 10) == []
+
+
 class TestSerialisedWrites:
     """Library read-modify-writes for one title run one at a time."""
 
