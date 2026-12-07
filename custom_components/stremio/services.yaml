@@ -253,6 +253,8 @@ handover_to_apple_tv:
       description: >-
         Seconds to wait after a sleeping Apple TV reports awake before launching
         VLC. If VLC doesn't open within 8 s the link is resent (up to 2 times).
+        The call waits for all of this: with a sleeping Apple TV it can take up
+        to about a minute (30 s to wake, plus this delay, plus up to 3 × 8 s).
       required: false
       default: 3
       example: 5

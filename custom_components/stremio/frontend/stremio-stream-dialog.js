@@ -36,6 +36,7 @@ class StremioStreamDialog extends LitElement {
       showCopy: { type: Boolean },
       _loading: { type: Boolean },
       _copiedIndex: { type: Number },
+      _handingOver: { type: Boolean },
     };
   }
 
@@ -89,6 +90,28 @@ class StremioStreamDialog extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
+      }
+
+      .handover-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 12px 20px 0;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12);
+        color: var(--primary-text-color);
+        font-size: 0.9em;
+      }
+
+      .handover-status ha-circular-progress {
+        --md-circular-progress-size: 20px;
+        flex: none;
+      }
+
+      .action-btn[disabled] {
+        opacity: 0.5;
+        cursor: progress;
       }
 
       .dialog-header h3 {
@@ -271,6 +294,7 @@ class StremioStreamDialog extends LitElement {
     this.showCopy = true;
     this._loading = false;
     this._copiedIndex = -1;
+    this._handingOver = false;
     // Bind keyboard handler for cleanup
     this._handleKeyDown = this._handleKeyDown.bind(this);
   }
@@ -358,7 +382,7 @@ class StremioStreamDialog extends LitElement {
   }
 
   _playOnAppleTv(stream) {
-    if (!this.hass) return;
+    if (!this.hass || this._handingOver) return;
 
     // Send device_id only when the card sets one; otherwise the service uses
     // the Apple TV entity configured in the integration options.
@@ -366,7 +390,12 @@ class StremioStreamDialog extends LitElement {
     if (this.appleTvEntity) {
       data.device_id = this.appleTvEntity;
     }
-    this.hass.callService('stremio', 'handover_to_apple_tv', data).catch((err) => {
+    // Waking a sleeping Apple TV and waiting for VLC can take up to a minute
+    this._handingOver = true;
+    this.hass.callService('stremio', 'handover_to_apple_tv', data).then(() => {
+      this._handingOver = false;
+    }).catch((err) => {
+      this._handingOver = false;
       console.warn('[Stremio] Apple TV handover failed:', err);
       // Show the reason (e.g. no Apple TV configured) instead of failing silently
       this.dispatchEvent(new CustomEvent('hass-notification', {
@@ -423,6 +452,13 @@ class StremioStreamDialog extends LitElement {
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
           </div>
+
+          ${this._handingOver ? html`
+            <div class="handover-status" role="status" aria-live="polite">
+              <ha-circular-progress active size="small"></ha-circular-progress>
+              <span>Sending to Apple TV… If it's asleep, waking it can take up to a minute.</span>
+            </div>
+          ` : ''}
 
           <div class="dialog-content">
             ${this._loading ? this._renderLoading() : 
@@ -658,6 +694,7 @@ class StremioStreamDialog extends LitElement {
           ` : ''}
           <button 
             class="action-btn"
+            ?disabled=${this._handingOver}
             @click=${() => this._playOnAppleTv(stream)}
             aria-label="Send ${streamName} to Apple TV"
           >
