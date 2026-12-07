@@ -33,8 +33,11 @@ class StremioStreamDialog extends LitElement {
       mediaItem: { type: Object },
       streams: { type: Array },
       appleTvEntity: { type: String },
+      showCopy: { type: Boolean },
+      resumePosition: { type: Number },
       _loading: { type: Boolean },
       _copiedIndex: { type: Number },
+      _handingOver: { type: Boolean },
     };
   }
 
@@ -88,6 +91,35 @@ class StremioStreamDialog extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
+      }
+
+      .handover-status,
+      .resume-hint {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 12px 20px 0;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12);
+        color: var(--primary-text-color);
+        font-size: 0.9em;
+      }
+
+      .handover-status ha-circular-progress {
+        --md-circular-progress-size: 20px;
+        flex: none;
+      }
+
+      .action-btn[disabled] {
+        opacity: 0.5;
+        cursor: progress;
+      }
+
+      .resume-hint ha-icon {
+        --mdc-icon-size: 20px;
+        color: var(--primary-color);
+        flex: none;
       }
 
       .dialog-header h3 {
@@ -267,8 +299,11 @@ class StremioStreamDialog extends LitElement {
     super();
     this.open = false;
     this.streams = [];
+    this.showCopy = true;
+    this.resumePosition = 0;
     this._loading = false;
     this._copiedIndex = -1;
+    this._handingOver = false;
     // Bind keyboard handler for cleanup
     this._handleKeyDown = this._handleKeyDown.bind(this);
   }
@@ -356,14 +391,50 @@ class StremioStreamDialog extends LitElement {
   }
 
   _playOnAppleTv(stream) {
-    if (!this.hass) return;
+    if (!this.hass || this._handingOver) return;
 
-    // Use configured entity or fallback to hardcoded default
-    const deviceId = this.appleTvEntity || 'media_player.apple_tv';
-    
-    this.hass.callService('stremio', 'handover_to_apple_tv', {
-      device_id: deviceId,
-      stream_url: stream.url,
+    // Send device_id only when the card sets one; otherwise the service uses
+    // the Apple TV entity configured in the integration options.
+    const data = { stream_url: stream.url };
+    if (this.appleTvEntity) {
+      data.device_id = this.appleTvEntity;
+    }
+    // Lets the integration record the title in Stremio's Continue Watching
+    // and save progress while VLC plays
+    const media = this.mediaItem || {};
+    const isSeries = media.type === 'series';
+    const season = Number(media.season);
+    const episode = Number(media.episode);
+    const hasEpisode = Number.isInteger(season) && season >= 1
+      && Number.isInteger(episode) && episode >= 1;
+    // A series needs its episode: the service rejects a series media_id without one
+    if (media.imdb_id && (!isSeries || hasEpisode)) {
+      data.media_id = media.imdb_id;
+      data.media_type = isSeries ? 'series' : 'movie';
+      if (isSeries) {
+        data.season = season;
+        data.episode = episode;
+      }
+      // Shown as now playing straight away, before Stremio has the title
+      if (media.title) data.title = String(media.title);
+      if (typeof media.poster === 'string' && media.poster) data.poster = media.poster;
+    }
+    // Waking a sleeping Apple TV and waiting for VLC can take up to a minute
+    this._handingOver = true;
+    this.hass.callService('stremio', 'handover_to_apple_tv', data).then(() => {
+      this._handingOver = false;
+    }).catch((err) => {
+      this._handingOver = false;
+      console.warn('[Stremio] Apple TV handover failed:', err);
+      // Show the reason (e.g. no Apple TV configured) instead of failing silently
+      this.dispatchEvent(new CustomEvent('hass-notification', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          message: `Apple TV handover failed: ${err?.message || 'unknown error'}`,
+          duration: 8000,
+        },
+      }));
     });
   }
 
@@ -411,6 +482,23 @@ class StremioStreamDialog extends LitElement {
             </button>
           </div>
 
+          ${this.resumePosition >= 30 ? html`
+            <div class="resume-hint" role="note">
+              <ha-icon icon="mdi:history"></ha-icon>
+              <span>
+                Last stopped at <b>${this._formatPosition(this.resumePosition)}</b>.
+                VLC starts from the beginning, so skip ahead once it's playing.
+              </span>
+            </div>
+          ` : ''}
+
+          ${this._handingOver ? html`
+            <div class="handover-status" role="status" aria-live="polite">
+              <ha-circular-progress active size="small"></ha-circular-progress>
+              <span>Sending to Apple TV… If it's asleep, waking it can take up to a minute.</span>
+            </div>
+          ` : ''}
+
           <div class="dialog-content">
             ${this._loading ? this._renderLoading() : 
               this.streams.length > 0 ? this._renderStreams() : this._renderEmpty()}
@@ -418,6 +506,14 @@ class StremioStreamDialog extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  _formatPosition(seconds) {
+    const total = Math.floor(seconds);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = String(total % 60).padStart(2, '0');
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
   }
 
   _renderLoading() {
@@ -633,16 +729,19 @@ class StremioStreamDialog extends LitElement {
         </div>
 
         <div class="stream-actions" role="group" aria-label="Stream actions">
-          <button 
-            class="action-btn secondary ${isCopied ? 'success' : ''}"
-            @click=${() => this._copyToClipboard(stream.url, index)}
-            aria-label="${isCopied ? 'Copied to clipboard' : `Copy ${streamName} URL to clipboard`}"
-          >
-            <ha-icon icon="${isCopied ? 'mdi:check' : 'mdi:content-copy'}"></ha-icon>
-            ${isCopied ? 'Copied!' : 'Copy'}
-          </button>
+          ${this.showCopy ? html`
+            <button 
+              class="action-btn secondary ${isCopied ? 'success' : ''}"
+              @click=${() => this._copyToClipboard(stream.url, index)}
+              aria-label="${isCopied ? 'Copied to clipboard' : `Copy ${streamName} URL to clipboard`}"
+            >
+              <ha-icon icon="${isCopied ? 'mdi:check' : 'mdi:content-copy'}"></ha-icon>
+              ${isCopied ? 'Copied!' : 'Copy'}
+            </button>
+          ` : ''}
           <button 
             class="action-btn"
+            ?disabled=${this._handingOver}
             @click=${() => this._playOnAppleTv(stream)}
             aria-label="Send ${streamName} to Apple TV"
           >
@@ -661,7 +760,12 @@ if (!customElements.get('stremio-stream-dialog')) {
 
 // Global helper to open the dialog
 window.StremioStreamDialog = {
-  show(hass, mediaItem, streams, appleTvEntity) {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.showCopy=true] Show the Copy URL button
+   * @param {number} [options.resumePosition] Seconds where playback last stopped
+   */
+  show(hass, mediaItem, streams, appleTvEntity, options = {}) {
     let dialog = document.querySelector('stremio-stream-dialog');
     if (!dialog) {
       dialog = document.createElement('stremio-stream-dialog');
@@ -671,6 +775,8 @@ window.StremioStreamDialog = {
     dialog.mediaItem = mediaItem;
     dialog.streams = streams || [];
     dialog.appleTvEntity = appleTvEntity;
+    dialog.showCopy = options.showCopy !== false;
+    dialog.resumePosition = options.resumePosition || 0;
     dialog.open = true;
     return dialog;
   },

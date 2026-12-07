@@ -9,6 +9,8 @@
  * @cacheBust 20260118
  */
 
+import { isAppleTvEntity, runOpenInStremioScript } from './stremio-card-utils.js';
+
 // Safe LitElement access - wait for HA frontend to be ready
 const loadCardHelpers = async () => {
   if (customElements.get("ha-panel-lovelace")) {
@@ -415,6 +417,8 @@ class StremioPlayerCard extends LitElement {
   }
 
   _openInStremio() {
+    // Run an HA script instead (e.g. wake the TV and open the Stremio app on it)
+    if (runOpenInStremioScript(this.hass, this.config)) return;
     if (!this._mediaInfo?.imdb_id) return;
     const type = this._mediaInfo.type === 'series' ? 'series' : 'movie';
     const url = `stremio://detail/${type}/${this._mediaInfo.imdb_id}`;
@@ -682,17 +686,7 @@ class StremioPlayerCardEditor extends LitElement {
 
     // Find Apple TV media_player entities
     this._appleTvEntities = Object.keys(this.hass.states)
-      .filter(entityId => {
-        if (!entityId.startsWith('media_player.')) return false;
-        const state = this.hass.states[entityId];
-        const friendlyName = (state.attributes.friendly_name || '').toLowerCase();
-        const entityLower = entityId.toLowerCase();
-        // Match Apple TV by entity ID or friendly name
-        return entityLower.includes('apple_tv') ||
-               entityLower.includes('appletv') ||
-               friendlyName.includes('apple tv') ||
-               friendlyName.includes('appletv');
-      })
+      .filter((entityId) => isAppleTvEntity(this.hass, entityId, { guess: true }))
       .map(entityId => ({
         entity_id: entityId,
         friendly_name: this.hass.states[entityId].attributes.friendly_name || entityId,
@@ -871,6 +865,7 @@ class StremioPlayerCardEditor extends LitElement {
                 .value=${this._config.apple_tv_entity || ''}
                 .configValue=${'apple_tv_entity'}
                 .includeDomains=${['media_player']}
+                .entityFilter=${(stateObj) => isAppleTvEntity(this.hass, stateObj.entity_id)}
                 label="Apple TV Entity"
                 allow-custom-entity
                 @value-changed=${this._valueChanged}

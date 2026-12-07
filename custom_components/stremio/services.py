@@ -35,6 +35,7 @@ from .const import (
     SERVICE_UPDATE_WATCH_PROGRESS,
 )
 from .coordinator import StremioDataUpdateCoordinator
+from .apple_tv_handover import DEFAULT_WAKE_DELAY
 from .playback_helpers import async_handover
 from .stremio_client import StremioClient, StremioConnectionError
 
@@ -51,6 +52,10 @@ ATTR_EPISODE = "episode"
 ATTR_DEVICE_ID = "device_id"
 ATTR_STREAM_URL = "stream_url"
 ATTR_METHOD = "method"
+ATTR_WAKE_DELAY = "wake_delay"
+ATTR_TRACK_PROGRESS = "track_progress"
+ATTR_TITLE = "title"
+ATTR_POSTER = "poster"
 ATTR_GENRE = "genre"
 ATTR_SKIP = "skip"
 ATTR_CATALOG_TYPE = "catalog_type"
@@ -106,10 +111,16 @@ REMOVE_FROM_LIBRARY_SCHEMA = ENTRY_SCHEMA.extend(
 
 HANDOVER_SCHEMA = ENTRY_SCHEMA.extend(
     {
-        vol.Required(ATTR_DEVICE_ID): cv.entity_id,
+        vol.Optional(ATTR_DEVICE_ID): cv.entity_id,
         vol.Optional(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_STREAM_URL): cv.string,
         vol.Optional(ATTR_METHOD): vol.In(["auto", "airplay", "vlc", "direct"]),
+        vol.Optional(ATTR_TRACK_PROGRESS, default=True): cv.boolean,
+        vol.Optional(ATTR_TITLE): cv.string,
+        vol.Optional(ATTR_POSTER): cv.string,
+        vol.Optional(ATTR_WAKE_DELAY): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=60)  # type: ignore[arg-type]
+        ),
         vol.Optional(ATTR_MEDIA_TYPE): vol.In(["movie", "series"]),
         vol.Optional(ATTR_SEASON): vol.All(
             vol.Coerce(int), vol.Range(min=1)  # type: ignore[arg-type]
@@ -462,7 +473,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             hass, call.data.get(ATTR_CONFIG_ENTRY_ID)
         )
 
-        device_id = call.data[ATTR_DEVICE_ID]
+        device_id = call.data.get(ATTR_DEVICE_ID)
         media_id = call.data.get(ATTR_MEDIA_ID)
         stream_url = call.data.get(ATTR_STREAM_URL)
         media_type = call.data.get(ATTR_MEDIA_TYPE, "movie")
@@ -470,6 +481,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         episode = call.data.get(ATTR_EPISODE)
         if media_id:
             _validate_series_fields(media_type, season, episode)
+
+        # What the card knows about the title, shown as now playing straight away
+        media_info = None
+        if media_id and (call.data.get(ATTR_TITLE) or call.data.get(ATTR_POSTER)):
+            media_info = {
+                "imdb_id": media_id,
+                "type": media_type,
+                "season": season,
+                "episode": episode,
+                "title": call.data.get(ATTR_TITLE),
+                "poster": call.data.get(ATTR_POSTER),
+            }
 
         await async_handover(
             hass,
@@ -483,6 +506,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             season=season,
             episode=episode,
             method=call.data.get(ATTR_METHOD),
+            wake_delay=call.data.get(ATTR_WAKE_DELAY, DEFAULT_WAKE_DELAY),
+            track_progress=call.data.get(ATTR_TRACK_PROGRESS, True),
+            media_info=media_info,
         )
 
     def _playback_handler(client_method: str, action: str):

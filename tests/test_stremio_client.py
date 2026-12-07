@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -597,6 +599,138 @@ class TestPlaybackStateWrites:
         )
         assert state["timeOffset"] == 0
         assert state["flaggedWatched"] == 1
+
+
+class TestTempItems:
+    """Titles Stremio doesn't have are recorded as removed + temp."""
+
+    @staticmethod
+    def _client(meta_status=200, meta=None, existing=None):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+
+        def _ctx(response):
+            ctx = MagicMock()
+            ctx.__aenter__ = AsyncMock(return_value=response)
+            ctx.__aexit__ = AsyncMock(return_value=False)
+            return ctx
+
+        meta_response = MagicMock(status=meta_status)
+        meta_response.json = AsyncMock(return_value={"meta": meta or {}})
+        put_response = MagicMock(status=200)
+        put_response.json = AsyncMock(return_value={"result": {"success": True}})
+        session = MagicMock()
+        session.get = MagicMock(return_value=_ctx(meta_response))
+        session.post = MagicMock(return_value=_ctx(put_response))
+        patches = (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(
+                client, "async_find_existing_item", AsyncMock(return_value=existing)
+            ),
+        )
+        return client, session, patches
+
+    @pytest.mark.asyncio
+    async def test_new_series_recorded_as_temp(self):
+        client, session, (p1, p2) = self._client(
+            meta={"name": "Show", "type": "series", "poster": "https://img/p.jpg"}
+        )
+        with p1, p2:
+            assert await client.async_set_currently_watching(
+                "tt0903747", media_type="series", season=1, episode=2
+            )
+        item = session.post.call_args.kwargs["json"]["changes"][0]
+        assert (item["name"], item["removed"], item["temp"]) == ("Show", True, True)
+        assert item["state"]["video_id"] == "tt0903747:1:2"
+        assert item["state"]["timeOffset"] > 0
+
+    @pytest.mark.asyncio
+    async def test_existing_temp_item_stays_out_of_library(self):
+        existing = {"_id": "tt1", "removed": True, "temp": True, "state": {}}
+        client, session, (p1, p2) = self._client(existing=existing)
+        with p1, p2:
+            assert await client.async_update_watch_progress("tt1", progress=60)
+        item = session.post.call_args.kwargs["json"]["changes"][0]
+        assert item["removed"] is True
+        session.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_unknown_title_is_not_written(self):
+        client, session, (p1, p2) = self._client(meta_status=404)
+        with p1, p2:
+            assert not await client.async_set_currently_watching("tt404")
+        session.post.assert_not_called()
+
+
+class TestFinishedLeavesContinueWatching:
+    """A title the tracker finishes (mark_watched) drops out of Continue Watching."""
+
+    @pytest.mark.asyncio
+    async def test_finished_title_not_listed(self):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+        stored = {
+            "_id": "tt1",
+            "type": "movie",
+            "removed": True,
+            "temp": True,
+            "state": {"timeOffset": 2400000, "duration": 2700000},
+        }
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+        session = MagicMock()
+        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post.return_value.__aexit__ = AsyncMock(return_value=False)
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(
+                client, "async_find_existing_item", AsyncMock(return_value=stored)
+            ),
+        ):
+            assert client._continue_watching_from([stored], 10)
+            await client.async_mark_watched("tt1", progress=2600, duration=2700)
+
+        written = session.post.call_args.kwargs["json"]["changes"][0]
+        assert written["state"]["timeOffset"] == 0
+        assert client._continue_watching_from([written], 10) == []
+
+
+class TestSerialisedWrites:
+    """Library read-modify-writes for one title run one at a time."""
+
+    @pytest.mark.asyncio
+    async def test_same_title_updates_do_not_interleave(self):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+        order: list[str] = []
+
+        async def _read(media_id):
+            order.append(f"read {media_id}")
+            await asyncio.sleep(0)
+            return {"_id": media_id, "state": {}}
+
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+
+        def _post(*_args, **kwargs):
+            order.append(f"write {kwargs['json']['changes'][0]['_id']}")
+            ctx = MagicMock()
+            ctx.__aenter__ = AsyncMock(return_value=response)
+            ctx.__aexit__ = AsyncMock(return_value=False)
+            return ctx
+
+        session = MagicMock()
+        session.post.side_effect = _post
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(client, "async_find_existing_item", side_effect=_read),
+        ):
+            await asyncio.gather(
+                client.async_set_currently_watching("tt1"),
+                client.async_update_watch_progress("tt1", progress=60),
+            )
+
+        assert order == ["read tt1", "write tt1", "read tt1", "write tt1"]
 
 
 class TestSingleLibraryFetch:

@@ -457,7 +457,34 @@ apple_tv_entity: media_player.apple_tv_living_room
 
 When configured, the stream dialog will include an option to play streams directly on your Apple TV. The entity ID should match your Apple TV media player entity (e.g., `media_player.apple_tv_living_room`).
 
-**Note:** You can configure the Apple TV entity in each card's configuration UI under the "Device Integration" section.
+**Note:** You can configure the Apple TV entity in each card's configuration UI under the "Device Integration" section. The entity picker and its quick picks list only entities from Home Assistant's Apple TV integration (VLC and direct handover need one), so e.g. a Music Assistant speaker named after the Apple TV isn't offered. You can still type any entity ID.
+
+If the Apple TV is asleep, the handover wakes it before launching VLC. The stream dialog shows "Sending to Apple TV…" while this runs; it can take up to about a minute (see `wake_delay` in [services.md](services.md#stremiohandover_to_apple_tv)).
+
+### Card options for handover and Stremio links
+
+| Option | Cards | Default | Description |
+|--------|-------|---------|-------------|
+| `show_copy_button` | Library, Media Details, Browse, Continue Watching, Recommendations | `true` | Show the **Copy** (stream URL) button in the stream dialog. Set `false` to hide it. |
+| `open_in_stremio_script` | Player, Library, Media Details, Browse, Continue Watching, Recommendations | none | A script entity (e.g. `script.open_stremio_on_tv`) that **Open in Stremio** runs instead of opening the `stremio://` link, e.g. to turn on the TV and open the Stremio app on it. |
+
+```yaml
+type: custom:stremio-continue-watching-card
+apple_tv_entity: media_player.apple_tv_living_room
+show_copy_button: false
+open_in_stremio_script: script.open_stremio_on_tv
+```
+
+### Two copy-URL settings
+
+Both control a "copy the stream URL" action, in different places:
+
+| Setting | Where it's set | What it affects |
+|---------|----------------|-----------------|
+| `show_copy_button` | Each card's YAML / editor | The **Copy** button in the cards' stream dialog |
+| **Show copy URL option** (`show_copy_url`) | Integration options (Settings → Devices & Services → Stremio → Configure) | The "Copy URL" entries in Home Assistant's **media browser** (Media → Stremio) |
+
+Turning one off doesn't change the other.
 
 ---
 

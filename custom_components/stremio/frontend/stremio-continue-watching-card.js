@@ -7,6 +7,8 @@
  * @extends LitElement
  */
 
+import { isAppleTvEntity, runOpenInStremioScript } from './stremio-card-utils.js';
+
 // Safe LitElement access - wait for HA frontend to be ready
 const loadCardHelpers = async () => {
   if (customElements.get("ha-panel-lovelace")) {
@@ -689,6 +691,8 @@ class StremioContinueWatchingCard extends LitElement {
   }
 
   _resumeInStremio(item) {
+    // Run an HA script instead (e.g. wake the TV and open the Stremio app on it)
+    if (runOpenInStremioScript(this._hass, this.config)) return;
     const type = item.type === 'series' ? 'series' : 'movie';
     const id = item.imdb_id || item.id;
     
@@ -810,9 +814,11 @@ class StremioContinueWatchingCard extends LitElement {
         if (streams && streams.length > 0) {
           console.log('[Continue Watching Card] Found', streams.length, 'streams');
           // Show the stream dialog
-          const displayItem = { ...item };
+          const displayItem = { ...item, resumePosition: this._resumePosition(item, season, episode) };
           if (season && episode) {
             displayItem.title = `${item.title || item.name} - S${season}E${episode}`;
+            displayItem.season = season;
+            displayItem.episode = episode;
           }
           this._showStreamDialog(displayItem, streams);
         } else {
@@ -824,6 +830,20 @@ class StremioContinueWatchingCard extends LitElement {
         console.error('[Continue Watching Card] Failed to get streams:', error);
         this._showToast(`Failed to get streams: ${error.message}`, 'error');
       });
+  }
+
+  /**
+   * Seconds where the item was stopped, or 0. For series only when the chosen
+   * episode is the one that was being watched.
+   */
+  _resumePosition(item, season, episode) {
+    const seconds = Number(item.progress) || 0;
+    if (seconds <= 0) return 0;
+    if (item.type === 'series') {
+      if (!season || !episode) return 0;
+      if (Number(season) !== Number(item.season) || Number(episode) !== Number(item.episode)) return 0;
+    }
+    return seconds;
   }
 
   _showStreamDialog(item, streams) {
@@ -838,9 +858,15 @@ class StremioContinueWatchingCard extends LitElement {
           type: item.type,
           poster: item.poster,
           imdb_id: item.imdb_id || item.id,
+          season: item.season,
+          episode: item.episode,
         },
         streams,
-        this.config.apple_tv_entity
+        this.config.apple_tv_entity,
+        {
+          showCopy: this.config.show_copy_button !== false,
+          resumePosition: item.resumePosition || 0,
+        }
       );
     } else {
       // Fallback: Create dialog directly
@@ -857,6 +883,8 @@ class StremioContinueWatchingCard extends LitElement {
       };
       dialog.streams = streams;
       dialog.appleTvEntity = this.config.apple_tv_entity;
+      dialog.showCopy = this.config.show_copy_button !== false;
+      dialog.resumePosition = item.resumePosition || 0;
       dialog.open = true;
     }
   }
@@ -1370,13 +1398,7 @@ class StremioContinueWatchingCardEditor extends LitElement {
 
     // Find Apple TV media_player entities
     this._appleTvEntities = Object.keys(this.hass.states)
-      .filter(entityId => {
-        const state = this.hass.states[entityId];
-        return entityId.startsWith('media_player.') && 
-          (state.attributes.app_name?.toLowerCase().includes('apple tv') ||
-           entityId.toLowerCase().includes('apple_tv') ||
-           entityId.toLowerCase().includes('appletv'));
-      })
+      .filter((entityId) => isAppleTvEntity(this.hass, entityId, { guess: true }))
       .map(entityId => ({
         entity_id: entityId,
         friendly_name: this.hass.states[entityId].attributes.friendly_name || entityId,
@@ -1639,6 +1661,7 @@ class StremioContinueWatchingCardEditor extends LitElement {
                 .value=${this._config.apple_tv_entity || ''}
                 .configValue=${'apple_tv_entity'}
                 .includeDomains=${['media_player']}
+                .entityFilter=${(stateObj) => isAppleTvEntity(this.hass, stateObj.entity_id)}
                 label="Apple TV Entity"
                 allow-custom-entity
                 @value-changed=${this._valueChanged}

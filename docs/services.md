@@ -89,12 +89,15 @@ service: stremio.refresh_library
 Stream content to Apple TV. When successful, the integration automatically triggers a data refresh after 10 seconds to update the continue watching list with any progress updates from Stremio's backend.
 
 **Parameters:**
-- `device_id` (required): Apple TV media player entity
+- `device_id` (optional): Apple TV media player entity. If omitted, the Apple TV from the integration options is used (entity, AirPlay device name, or discovery). An entity that doesn't exist is an error; it never falls back to another TV.
 - `media_id` (optional): IMDb ID to play (defaults to current watching)
 - `stream_url` (optional): Direct stream URL
 - `media_type` (optional): "movie" (default) or "series"
 - `season` / `episode` (optional): Required when `media_type` is "series"
-- `method` (optional): "auto", "airplay", "direct", or "vlc"
+- `method` (optional): "auto", "airplay", "direct", or "vlc". `auto` sends HLS and MP4 to the native player and MKV/WebM to VLC (see [VLC handover](configuration.md#vlc-handover)).
+- `track_progress` (optional, default `true`): For VLC handovers, save VLC's playback position to Stremio while it plays (see [VLC progress sync](#vlc-progress-sync)).
+- `title` / `poster` (optional): Shown as now playing until Stremio has the title. The cards send them.
+- `wake_delay` (optional, VLC only, 0–60 s, default 3): If the Apple TV is off or in standby, the handover turns it on, waits until it reports awake (up to 30 s), then waits `wake_delay` seconds before launching VLC. If VLC doesn't come to the front within 8 s, the link is resent, up to 2 more times. The call returns only after this, so with a sleeping Apple TV it can take up to about a minute.
 
 **Refresh Behavior:**
 After a successful handover, the integration waits 10 seconds (to allow Stremio's backend to sync watch progress) and then automatically refreshes the continue watching list and other data from the API.
@@ -107,6 +110,17 @@ data:
   media_id: "tt1234567"
   method: "auto"
 ```
+
+#### VLC progress sync
+
+VLC on tvOS can't report back to Stremio, so after a VLC handover the integration follows VLC through the Apple TV integration's now-playing info and saves the position to Stremio. It runs when the handover has a `media_id` (and `season`/`episode` for a series) and `track_progress` is on. The cards' stream dialog sends these.
+
+- **What is saved:** the playback position and duration, through the same playback-state path as `stremio.update_watch_progress`, to the Stremio account the handover used (`config_entry_id`).
+- **When:** when you pause, every 60 seconds while playing (if the position moved at least 15 s), and when VLC stops or moves to another file.
+- **Finished:** at 92% of the duration the title is marked watched (like `stremio.mark_watched`), which clears its resume point, so it leaves Continue Watching.
+- **Resume grace:** VLC always starts at 0:00. For 5 minutes Stremio's saved position is kept while you skip ahead to it; staying before it longer counts as starting over.
+- **Not in your library:** the title is recorded the way Stremio's own players do it (removed + temp), so it shows in Continue Watching but not in your library.
+- **Limits:** tracking lives in memory. It stops if Home Assistant restarts, or the Stremio entry is reloaded (the current position is saved first). A new handover to the same Apple TV replaces the previous tracker.
 
 ### stremio.set_currently_watching
 
@@ -121,7 +135,7 @@ Set a media item as currently watching in Stremio, optionally updating progress.
 - `fallback_to_watched` (optional): Mark watched if setting currently watching fails (default: false)
 - `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
 
-**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+**Note:** A title that isn't in your Stremio library is recorded the way Stremio's own players do it (removed + temp): it shows in Continue Watching but isn't added to the library. If Stremio and Cinemeta don't know the ID, the update fails.
 
 **Example:**
 ```yaml
@@ -148,7 +162,7 @@ Update watch progress for a media item or episode.
 - `duration` (optional): Total duration in seconds
 - `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
 
-**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+**Note:** A title that isn't in your Stremio library is recorded the way Stremio's own players do it (removed + temp): it shows in Continue Watching but isn't added to the library. If Stremio and Cinemeta don't know the ID, the update fails.
 
 **Example:**
 ```yaml
@@ -174,7 +188,7 @@ Mark a media item or episode as watched.
 - `duration` (optional): Total duration in seconds
 - `config_entry_id` (optional): Target a specific Stremio config entry in multi-entry setups
 
-**Note:** This service updates playback state for items already present in your Stremio library. If the item is not in the library, the update fails.
+**Note:** A title that isn't in your Stremio library is recorded the way Stremio's own players do it (removed + temp): it shows in Continue Watching but isn't added to the library. If Stremio and Cinemeta don't know the ID, the update fails.
 
 **Example:**
 ```yaml

@@ -20,7 +20,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    CONF_APPLE_TV_ENTITY_ID,
     CONF_ENABLE_APPLE_TV_HANDOVER,
     DEFAULT_ENABLE_APPLE_TV_HANDOVER,
     DOMAIN,
@@ -339,11 +338,11 @@ class StremioMediaPlayer(
         enable_handover = options.get(
             CONF_ENABLE_APPLE_TV_HANDOVER, DEFAULT_ENABLE_APPLE_TV_HANDOVER
         )
-        apple_tv_entity_id = options.get(CONF_APPLE_TV_ENTITY_ID)
-
-        if not enable_handover or not apple_tv_entity_id:
+        # The target is picked by async_handover, the same way as for the
+        # service and the button (entity, AirPlay device name, or discovery)
+        if not enable_handover:
             _LOGGER.info(
-                "Apple TV handover not configured. Enable it in integration options "
+                "Apple TV handover not enabled. Enable it in integration options "
                 "to play media on Apple TV. media_id=%s",
                 log_id,
             )

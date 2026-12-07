@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .apple_tv_handover import HandoverError, HandoverManager
+from .apple_tv_handover import DEFAULT_WAKE_DELAY, HandoverError, HandoverManager
 from .const import (
     CONF_APPLE_TV_CREDENTIALS,
     CONF_APPLE_TV_DEVICE,
@@ -20,7 +20,14 @@ from .const import (
     DEFAULT_HANDOVER_METHOD,
     DOMAIN,
 )
+from .playback_tracker import (
+    TrackedMedia,
+    async_start_tracking,
+    vlc_position,
+    vlc_title,
+)
 from .stremio_client import StremioAuthError, StremioClient, StremioConnectionError
+from .url_helpers import safe_error
 
 if TYPE_CHECKING:
     from .coordinator import StremioDataUpdateCoordinator
@@ -82,6 +89,48 @@ async def _async_pick_device(
     return next(iter(devices))
 
 
+def _async_track_vlc_progress(
+    hass: HomeAssistant,
+    coordinator: StremioDataUpdateCoordinator,
+    client: StremioClient,
+    entity_id: str,
+    media_info: Mapping[str, Any],
+    title_before: str | None,
+    position_before: float | None,
+) -> None:
+    """Follow VLC on the Apple TV and save its position to Stremio."""
+    media_id = media_info.get("imdb_id")
+    media_type = media_info.get("type") or "movie"
+    season = media_info.get("season")
+    episode = media_info.get("episode")
+    if not media_id:
+        _LOGGER.debug("No media_id for the handover; progress isn't saved to Stremio")
+        return
+    if media_type == "series" and (season is None or episode is None):
+        _LOGGER.info("Series handover without season/episode; progress isn't saved")
+        return
+
+    # Where Stremio says this title (or episode) was stopped, if anywhere
+    saved_position = 0
+    for item in (coordinator.data or {}).get("continue_watching") or []:
+        if item.get("imdb_id") == media_id and (
+            media_type != "series"
+            or (item.get("season"), item.get("episode")) == (season, episode)
+        ):
+            saved_position = item.get("progress") or 0
+            break
+
+    async_start_tracking(
+        hass,
+        client,
+        entity_id,
+        TrackedMedia(media_id, media_type, season, episode, saved_position),
+        title_before=title_before,
+        on_saved=lambda: hass.async_create_task(coordinator.async_request_refresh()),
+        position_before=position_before,
+    )
+
+
 async def async_handover(
     hass: HomeAssistant,
     coordinator: StremioDataUpdateCoordinator,
@@ -96,13 +145,19 @@ async def async_handover(
     episode: int | None = None,
     method: str | None = None,
     media_info: dict[str, Any] | None = None,
+    wake_delay: float = DEFAULT_WAKE_DELAY,
+    track_progress: bool = True,
 ) -> None:
     """Hand a stream over to an Apple TV and record it as now playing.
 
     Without media_id/stream_url the coordinator's current_watching item is used.
-    Without device_id the target comes from the entry options or discovery.
+    Without device_id the target comes from the entry options or discovery;
+    an explicit device_id that doesn't exist is an error, never a fallback.
     media_info (title, poster, progress...) is what gets recorded as now playing;
     without it a minimal one is built from media_id/type/season/episode.
+    wake_delay is how long VLC waits after waking a sleeping Apple TV.
+    With track_progress, a VLC handover with a media_id saves VLC's position
+    on the Apple TV back to Stremio while it plays.
 
     Raises:
         ServiceValidationError: Nothing to hand over.
@@ -112,6 +167,20 @@ async def async_handover(
     chosen_method: str = method or options.get(
         CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
     )
+
+    if (
+        device_id is not None
+        and device_id.startswith("media_player.")
+        and hass.states.get(device_id) is None
+    ):
+        # Never fall back to another TV for an explicit target (a typo or a
+        # renamed entity): the stream would play somewhere unexpected
+        raise ServiceValidationError(
+            f"Apple TV entity {device_id} not found",
+            translation_domain=DOMAIN,
+            translation_key="apple_tv_entity_not_found",
+            translation_placeholders={"entity_id": device_id},
+        )
 
     media_info = media_info or {
         "imdb_id": media_id,
@@ -163,7 +232,9 @@ async def async_handover(
                 episode=episode,
             )
         except StremioConnectionError as err:
-            raise HomeAssistantError(f"Failed to get stream URL: {err}") from err
+            raise HomeAssistantError(
+                f"Failed to get stream URL: {safe_error(err)}"
+            ) from err
         if streams:
             stream_url = streams[0].get("url")
 
@@ -189,6 +260,11 @@ async def async_handover(
     try:
         if device_id is None:
             device_id = await _async_pick_device(manager, options, chosen_method)
+        # VLC's file and position before the handover, so the tracker doesn't
+        # mistake the previous file for the new one
+        state_before = hass.states.get(device_id)
+        title_before = vlc_title(state_before)
+        position_before = vlc_position(state_before)
         _LOGGER.info(
             "Handover to Apple TV: device=%s, media=%s, method=%s",
             device_id,
@@ -200,12 +276,23 @@ async def async_handover(
             stream_url=stream_url,
             method=chosen_method,
             title=title,
+            wake_delay=wake_delay,
         )
     except HandoverError as err:
-        raise HomeAssistantError(f"Handover failed: {err}") from err
+        raise HomeAssistantError(f"Handover failed: {safe_error(err)}") from err
     _LOGGER.info("Handover result: %s", result)
 
     coordinator.set_current_media(media_info, stream_url)
+    if track_progress and result.get("method") == "vlc":
+        _async_track_vlc_progress(
+            hass,
+            coordinator,
+            client,
+            result["entity_id"],
+            media_info,
+            title_before,
+            position_before,
+        )
     await async_update_playback_state_after_handover(
         client=client,
         media_id=media_id,
