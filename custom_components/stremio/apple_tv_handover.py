@@ -715,6 +715,9 @@ class HandoverManager:
             entity_id = device_identifier
             if not device_identifier.startswith("media_player."):
                 entity_id = await self._find_media_player_entity(device_identifier)
+            # Only here: AirPlay goes through pyatv by device name, whatever
+            # integration the entity came from
+            self._require_apple_tv_entity(entity_id)
 
             if method == HandoverMethod.VLC:
                 await self.handover_via_vlc(entity_id, stream_url, title, subtitle_url)
@@ -778,6 +781,22 @@ class HandoverManager:
             raise
 
         return result
+
+    def _require_apple_tv_entity(self, entity_id: str) -> None:
+        """Refuse a media_player that the Apple TV integration doesn't own.
+
+        VLC and direct handover call the entity's play_media, and only Apple TV
+        integration entities can launch VLC or play a URL natively; others (e.g.
+        a Music Assistant AirPlay speaker named after the Apple TV) fail later
+        with unrelated errors.
+        """
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.platform != "apple_tv":
+            raise HandoverError(
+                f"'{entity_id}' belongs to {entry.platform}, not apple_tv. VLC and "
+                "direct handover need an Apple TV integration entity; pick one on "
+                "the card or in the Stremio integration options, or use AirPlay."
+            )
 
     async def _find_media_player_entity(self, device_name: str) -> str:
         """Find a media_player entity_id for a device name.

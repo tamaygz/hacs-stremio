@@ -60,6 +60,63 @@ async def test_find_entity_ambiguous_apple_tvs(hass: HomeAssistant):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["vlc", "direct"])
+async def test_vlc_and_direct_refuse_non_apple_tv_entity(hass: HomeAssistant, method):
+    """An explicit entity from another integration is refused before anything is sent."""
+    speaker = _add_player(hass, "lounge", "music_assistant", "Lounge")
+    manager = HandoverManager(hass)
+    manager.handover_via_vlc = AsyncMock()
+    manager.handover_direct = AsyncMock()
+
+    with pytest.raises(HandoverError, match="music_assistant, not apple_tv"):
+        await manager.handover(speaker, "https://example.com/a.mkv", method=method)
+    manager.handover_via_vlc.assert_not_called()
+    manager.handover_direct.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_auto_to_vlc_refuses_non_apple_tv_entity(hass: HomeAssistant):
+    """auto picks VLC for MKV, so the same check applies."""
+    speaker = _add_player(hass, "lounge", "music_assistant", "Lounge")
+    manager = HandoverManager(hass)
+    manager.handover_via_vlc = AsyncMock()
+
+    with pytest.raises(HandoverError, match="not apple_tv"):
+        await manager.handover(speaker, "https://example.com/a.mkv", method="auto")
+    manager.handover_via_vlc.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_airplay_allows_entity_from_another_integration(hass: HomeAssistant):
+    """AirPlay uses the device name via pyatv, so the entity's platform doesn't matter."""
+    speaker = _add_player(hass, "lounge", "music_assistant", "Lounge")
+    manager = HandoverManager(hass)
+    manager.handover_via_airplay = AsyncMock()
+    manager._entity_id_to_device_name = AsyncMock(return_value="Lounge")
+
+    with patch("custom_components.stremio.apple_tv_handover.PYATV_AVAILABLE", True):
+        result = await manager.handover(
+            speaker, "https://example.com/a.m3u8", method="airplay"
+        )
+
+    assert result["method"] == "airplay"
+    manager.handover_via_airplay.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_vlc_accepts_apple_tv_entity(hass: HomeAssistant):
+    """An Apple TV integration entity goes through to the VLC handover."""
+    apple = _add_player(hass, "lounge_atv", "apple_tv", "Lounge")
+    manager = HandoverManager(hass)
+    manager.handover_via_vlc = AsyncMock()
+
+    result = await manager.handover(apple, "https://example.com/a.mkv", method="vlc")
+
+    assert result["entity_id"] == apple
+    manager.handover_via_vlc.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_pick_device_single_discovered():
     """One discovered device is used without configuration."""
     manager = MagicMock()
