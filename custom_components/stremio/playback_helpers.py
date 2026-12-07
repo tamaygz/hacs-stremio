@@ -100,7 +100,8 @@ async def async_handover(
     """Hand a stream over to an Apple TV and record it as now playing.
 
     Without media_id/stream_url the coordinator's current_watching item is used.
-    Without device_id the target comes from the entry options or discovery.
+    Without device_id the target comes from the entry options or discovery;
+    an explicit device_id that doesn't exist is an error, never a fallback.
     media_info (title, poster, progress...) is what gets recorded as now playing;
     without it a minimal one is built from media_id/type/season/episode.
 
@@ -112,6 +113,20 @@ async def async_handover(
     chosen_method: str = method or options.get(
         CONF_HANDOVER_METHOD, DEFAULT_HANDOVER_METHOD
     )
+
+    if (
+        device_id is not None
+        and device_id.startswith("media_player.")
+        and hass.states.get(device_id) is None
+    ):
+        # Never fall back to another TV for an explicit target (a typo or a
+        # renamed entity): the stream would play somewhere unexpected
+        raise ServiceValidationError(
+            f"Apple TV entity {device_id} not found",
+            translation_domain=DOMAIN,
+            translation_key="apple_tv_entity_not_found",
+            translation_placeholders={"entity_id": device_id},
+        )
 
     media_info = media_info or {
         "imdb_id": media_id,

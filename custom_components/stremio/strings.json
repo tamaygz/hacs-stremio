@@ -73,6 +73,9 @@
     },
     "invalid_config_entry": {
       "message": "No Stremio config entry found: {config_entry_id}."
+    },
+    "apple_tv_entity_not_found": {
+      "message": "Apple TV entity {entity_id} not found. Check the entity ID on the card or in the service call."
     }
   },
   "services": {

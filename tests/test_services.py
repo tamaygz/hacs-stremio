@@ -302,6 +302,7 @@ class TestHandoverService:
         """Test handover with provided stream URL."""
         mock_coordinator.data = {"current_watching": None}
 
+        mock_service_hass.states.async_set("media_player.apple_tv", "idle")
         await async_setup_services(mock_service_hass)
 
         with patch(
@@ -334,6 +335,7 @@ class TestHandoverService:
         events = []
         mock_service_hass.bus.async_listen(EVENT_PLAYBACK_STARTED, events.append)
 
+        mock_service_hass.states.async_set("media_player.apple_tv", "idle")
         await async_setup_services(mock_service_hass)
 
         with patch(
@@ -360,6 +362,7 @@ class TestHandoverService:
     @pytest.mark.asyncio
     async def test_handover_series_media_id(self, mock_service_hass, mock_coordinator):
         """Test handover with a series media_id fetches series streams."""
+        mock_service_hass.states.async_set("media_player.apple_tv", "idle")
         await async_setup_services(mock_service_hass)
         client = mock_service_hass.data[DOMAIN]["test_entry"]["client"]
 
@@ -436,6 +439,31 @@ class TestHandoverTargetResolution:
         assert manager.handover.call_args.kwargs["device_identifier"] == (
             "media_player.living_room"
         )
+
+    @pytest.mark.asyncio
+    async def test_missing_explicit_device_raises(
+        self, mock_service_hass, mock_coordinator
+    ):
+        """A device_id that doesn't exist is an error, not a fallback to another TV."""
+        mock_coordinator.data = {"current_watching": None}
+        mock_service_hass.states.async_set("media_player.bedroom", "idle")
+        self._add_configured_entity(mock_service_hass, "media_player.bedroom")
+        await async_setup_services(mock_service_hass)
+
+        with pytest.raises(ServiceValidationError) as err:
+            await self._call_handover(
+                mock_service_hass,
+                {
+                    "device_id": "media_player.bedroom_atv",
+                    "stream_url": "https://example.com/a.mkv",
+                    "method": "vlc",
+                },
+            )
+
+        assert err.value.translation_key == "apple_tv_entity_not_found"
+        assert err.value.translation_placeholders == {
+            "entity_id": "media_player.bedroom_atv"
+        }
 
     @pytest.mark.asyncio
     async def test_omitted_device_uses_configured(
