@@ -50,6 +50,7 @@ class StremioMediaDetailsCard extends LitElement {
         --divider: var(--divider-color, rgba(0, 0, 0, 0.12));
         --stremio-purple: #8458b3;
         display: block;
+        container-type: inline-size;
         height: 100%;
       }
 
@@ -191,6 +192,7 @@ class StremioMediaDetailsCard extends LitElement {
         color: var(--text-primary);
         margin: 0 0 4px 0;
         line-height: 1.2;
+        overflow-wrap: anywhere;
       }
 
       .subtitle {
@@ -315,6 +317,7 @@ class StremioMediaDetailsCard extends LitElement {
       .episode-info {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 8px;
       }
 
@@ -341,7 +344,7 @@ class StremioMediaDetailsCard extends LitElement {
 
       .action-btn {
         flex: 1;
-        min-width: 120px;
+        min-width: min(120px, 100%);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -407,7 +410,7 @@ class StremioMediaDetailsCard extends LitElement {
         font-size: 0.95em;
       }
 
-      @media (max-width: 400px) {
+      @container (max-width: 420px) {
         .header {
           flex-direction: column;
           align-items: center;

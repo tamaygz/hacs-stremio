@@ -103,10 +103,13 @@ class StremioRecommendationsCard extends LitElement {
 
       .filter-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
       }
 
       .filter-btn {
+        min-width: 0;
+        max-width: 100%;
         padding: 6px 12px;
         border: 1px solid var(--divider-color);
         border-radius: 16px;
@@ -129,7 +132,7 @@ class StremioRecommendationsCard extends LitElement {
 
       .items-grid {
         display: grid;
-        grid-template-columns: repeat(var(--grid-columns, 4), 1fr);
+        grid-template-columns: repeat(auto-fill, minmax(max(90px, calc((100% - (var(--grid-columns, 4) - 1) * 12px) / var(--grid-columns, 4))), 1fr));
         gap: 12px;
         padding: 16px;
         overflow-y: auto;
@@ -155,7 +158,6 @@ class StremioRecommendationsCard extends LitElement {
 
       @media (max-width: 768px) {
         .items-grid {
-          grid-template-columns: repeat(var(--grid-columns, 3), 1fr);
           gap: 8px;
           padding: 12px;
         }
@@ -168,11 +170,13 @@ class StremioRecommendationsCard extends LitElement {
         min-width: 0; /* Allow grid item to shrink smaller than content */
       }
 
-      .item:hover {
-        transform: scale(1.05);
+      @media (hover: hover) {
+        .item:hover {
+          transform: scale(1.05);
+        }
       }
 
-      .item:focus {
+      .item:focus-visible {
         outline: 2px solid var(--primary-color);
         outline-offset: 2px;
         transform: scale(1.05);
@@ -380,6 +384,8 @@ class StremioRecommendationsCard extends LitElement {
 
       .detail-info {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .detail-info h3 {
@@ -458,8 +464,7 @@ class StremioRecommendationsCard extends LitElement {
       }
 
       .detail-button {
-        flex: 1;
-        min-width: 0;
+        flex: 1 1 auto;
         padding: 8px 10px;
         border: none;
         border-radius: 4px;
@@ -495,6 +500,12 @@ class StremioRecommendationsCard extends LitElement {
       .detail-button.tertiary:hover {
         background: var(--primary-color);
         color: var(--text-primary-color);
+      }
+      /* Touch devices: iOS zooms the page when focusing inputs under 16px */
+      @media (pointer: coarse) {
+        input, select {
+          font-size: 16px;
+        }
       }
     `;
   }

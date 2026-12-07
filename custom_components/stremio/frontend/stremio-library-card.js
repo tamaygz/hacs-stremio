@@ -73,6 +73,7 @@ class StremioLibraryCard extends LitElement {
 
       .search-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         margin-bottom: 8px;
       }
@@ -94,10 +95,13 @@ class StremioLibraryCard extends LitElement {
 
       .filter-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
       }
 
       .filter-select {
+        min-width: 0;
+        max-width: 100%;
         padding: 6px 10px;
         border: 1px solid var(--divider-color);
         border-radius: 4px;
@@ -108,7 +112,7 @@ class StremioLibraryCard extends LitElement {
 
       .library-grid {
         display: grid;
-        grid-template-columns: repeat(var(--grid-columns, 4), 1fr);
+        grid-template-columns: repeat(auto-fill, minmax(max(90px, calc((100% - (var(--grid-columns, 4) - 1) * 12px) / var(--grid-columns, 4))), 1fr));
         gap: 12px;
         padding: 16px;
         overflow-y: auto;
@@ -141,11 +145,13 @@ class StremioLibraryCard extends LitElement {
         min-width: 0; /* Allow grid item to shrink smaller than content */
       }
 
-      .library-item:hover {
-        transform: scale(1.05);
+      @media (hover: hover) {
+        .library-item:hover {
+          transform: scale(1.05);
+        }
       }
 
-      .library-item:focus {
+      .library-item:focus-visible {
         outline: 2px solid var(--primary-color);
         outline-offset: 2px;
         transform: scale(1.05);
@@ -350,6 +356,8 @@ class StremioLibraryCard extends LitElement {
 
       .detail-info {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .detail-info h3 {
@@ -398,8 +406,7 @@ class StremioLibraryCard extends LitElement {
       }
 
       .detail-button {
-        flex: 1;
-        min-width: 0;
+        flex: 1 1 auto;
         padding: 8px 10px;
         border: none;
         border-radius: 4px;
@@ -442,6 +449,12 @@ class StremioLibraryCard extends LitElement {
         font-weight: 500;
         font-size: 0.95em;
         margin: 4px 0;
+      }
+      /* Touch devices: iOS zooms the page when focusing inputs under 16px */
+      @media (pointer: coarse) {
+        input, select {
+          font-size: 16px;
+        }
       }
     `;
   }

@@ -72,6 +72,7 @@ class StremioEpisodePicker extends LitElement {
         max-width: 600px;
         width: 95%;
         max-height: 80vh;
+        max-height: 85dvh;
         overflow: hidden;
         display: flex;
         flex-direction: column;
@@ -89,10 +90,13 @@ class StremioEpisodePicker extends LitElement {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
       }
 
       .dialog-header h3 {
         margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 1.1em;
         color: var(--primary-text-color);
       }
@@ -101,7 +105,8 @@ class StremioEpisodePicker extends LitElement {
         background: none;
         border: none;
         cursor: pointer;
-        padding: 4px;
+        padding: 8px;
+        flex-shrink: 0;
         border-radius: 50%;
         display: flex;
         align-items: center;
@@ -119,6 +124,7 @@ class StremioEpisodePicker extends LitElement {
       .dialog-content {
         padding: 16px 20px;
         overflow-y: auto;
+        overscroll-behavior: contain;
         flex: 1;
       }
 
@@ -210,12 +216,14 @@ class StremioEpisodePicker extends LitElement {
         color: var(--secondary-text-color);
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 8px;
         margin-top: 4px;
       }
 
       .episode-progress {
         width: 100px;
+        max-width: 40%;
         height: 4px;
         background: var(--divider-color);
         border-radius: 2px;
@@ -271,6 +279,35 @@ class StremioEpisodePicker extends LitElement {
         --mdc-icon-size: 48px;
         margin-bottom: 12px;
         opacity: 0.5;
+      }
+
+      /* Phones: bottom sheet, wrap episode titles instead of cutting them */
+      @media (max-width: 480px) {
+        .overlay {
+          align-items: flex-end;
+        }
+
+        .dialog {
+          width: 100%;
+          max-width: none;
+          border-radius: 12px 12px 0 0;
+          padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        .dialog-header,
+        .dialog-content {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+
+        .episode-number {
+          min-width: 36px;
+        }
+
+        .episode-title {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
       }
     `;
   }

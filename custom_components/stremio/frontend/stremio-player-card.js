@@ -40,6 +40,7 @@ class StremioPlayerCard extends LitElement {
       :host {
         display: block;
         height: 100%;
+        container-type: inline-size;
       }
 
       ha-card {
@@ -157,6 +158,7 @@ class StremioPlayerCard extends LitElement {
 
       .actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         margin-top: 12px;
       }
@@ -294,6 +296,19 @@ class StremioPlayerCard extends LitElement {
 
       ha-card.compact .state-idle ha-icon {
         --mdc-icon-size: 32px;
+      }
+
+      /* Narrow card (phone or slim column): smaller poster leaves room for the text */
+      @container (max-width: 360px) {
+        .poster,
+        .poster-placeholder {
+          width: 80px;
+          height: 120px;
+        }
+
+        .player-container {
+          gap: 12px;
+        }
       }
 
       ha-card.compact .status-badge {
