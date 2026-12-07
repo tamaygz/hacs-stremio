@@ -1175,14 +1175,19 @@ class StremioClient:
             now = _utc_iso_ms_z()
 
             library_item = await self.async_find_existing_item(media_id)
-            if library_item is None or not isinstance(library_item, dict):
+            if not isinstance(library_item, dict):
+                # Never played or added: record it the way Stremio's own players
+                # do, so it shows in Continue Watching but not in the library
+                library_item = await self._async_new_temp_item(media_id, media_type)
+            if library_item is None:
                 _LOGGER.warning(
-                    "Cannot update playback state: item %s not found in library",
+                    "Cannot update playback state: %s not found in Stremio or Cinemeta",
                     media_id,
                 )
                 return False
 
-            library_item["removed"] = False
+            if not library_item.get("temp", False):
+                library_item["removed"] = False
             library_item["_mtime"] = now
 
             state = self._ensure_state_defaults(library_item.get("state"))
@@ -2413,6 +2418,45 @@ class StremioClient:
         except Exception as err:
             _LOGGER.exception("Failed to find item %s", media_id)
             raise StremioConnectionError(f"Failed to find item: {err}") from err
+
+    async def _async_new_temp_item(
+        self, media_id: str, media_type: str
+    ) -> dict[str, Any] | None:
+        """Build a removed + temp library item for a title Stremio doesn't have.
+
+        Unlike async_find_item this doesn't need behaviorHints.defaultVideoId,
+        which Cinemeta only sets for movies, so series work too.
+        """
+        from .const import CINEMETA_BASE_URL
+
+        meta: dict[str, Any] = {}
+        try:
+            session = await self._get_session()
+            async with session.get(
+                f"{CINEMETA_BASE_URL}/meta/{media_type}/{media_id}.json",
+                timeout=ClientTimeout(total=10),
+            ) as response:
+                if response.status == 200:
+                    meta = (await response.json()).get("meta") or {}
+                else:
+                    _LOGGER.debug(
+                        "Cinemeta returned status %d for %s", response.status, media_id
+                    )
+        except (ClientError, TimeoutError) as err:
+            _LOGGER.debug("Cinemeta lookup failed for %s: %s", media_id, err)
+
+        if not meta.get("name"):
+            return None
+        return {
+            "_id": media_id,
+            "type": meta.get("type") or media_type,
+            "name": meta.get("name"),
+            "poster": meta.get("poster"),
+            "posterShape": "poster",
+            "removed": True,
+            "temp": True,
+            "state": {},
+        }
 
     async def async_find_existing_item(self, media_id: str) -> dict[str, Any] | None:
         """Find an existing item in the user's library by media ID.
