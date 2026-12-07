@@ -271,3 +271,16 @@ class TestSensorSetup:
         async_add_entities.assert_called_once()
         entities = async_add_entities.call_args[0][0]
         assert len(entities) == len(SENSOR_TYPES)
+
+
+def test_current_stream_url_state_has_no_key(mock_sensor_coordinator):
+    """The Current Stream URL state shows host and file name, never the key."""
+    description = next(d for d in SENSOR_TYPES if d.key == "current_stream_url")
+    value = description.value_fn(
+        {
+            "current_watching": {
+                "stream_url": "https://debrid.example/dl/APIKEY123/Film.mkv?t=SECRET"
+            }
+        }
+    )
+    assert value == "debrid.example · Film.mkv"

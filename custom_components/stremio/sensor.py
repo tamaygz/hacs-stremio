@@ -21,6 +21,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import StremioDataUpdateCoordinator
 from .entity_helpers import get_device_info
+from .url_helpers import describe_stream_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,8 +154,10 @@ SENSOR_TYPES: tuple[StremioSensorEntityDescription, ...] = (
         key="current_stream_url",
         name="Current Stream URL",
         icon="mdi:link-variant",
+        # Host and file name only: the full link carries debrid keys and would
+        # be stored in history and the logbook
         value_fn=lambda data: (
-            data.get("current_watching", {}).get("stream_url")
+            describe_stream_url(data.get("current_watching", {}).get("stream_url"))
             if data.get("current_watching")
             else None
         ),
