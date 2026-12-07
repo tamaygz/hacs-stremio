@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -597,6 +599,44 @@ class TestPlaybackStateWrites:
         )
         assert state["timeOffset"] == 0
         assert state["flaggedWatched"] == 1
+
+
+class TestSerialisedWrites:
+    """Library read-modify-writes for one title run one at a time."""
+
+    @pytest.mark.asyncio
+    async def test_same_title_updates_do_not_interleave(self):
+        client = StremioClient("test@example.com", "password")
+        client._auth_key = "test_key"
+        order: list[str] = []
+
+        async def _read(media_id):
+            order.append(f"read {media_id}")
+            await asyncio.sleep(0)
+            return {"_id": media_id, "state": {}}
+
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"result": {"success": True}})
+
+        def _post(*_args, **kwargs):
+            order.append(f"write {kwargs['json']['changes'][0]['_id']}")
+            ctx = MagicMock()
+            ctx.__aenter__ = AsyncMock(return_value=response)
+            ctx.__aexit__ = AsyncMock(return_value=False)
+            return ctx
+
+        session = MagicMock()
+        session.post.side_effect = _post
+        with (
+            patch.object(client, "_get_session", AsyncMock(return_value=session)),
+            patch.object(client, "async_find_existing_item", side_effect=_read),
+        ):
+            await asyncio.gather(
+                client.async_set_currently_watching("tt1"),
+                client.async_update_watch_progress("tt1", progress=60),
+            )
+
+        assert order == ["read tt1", "write tt1", "read tt1", "write tt1"]
 
 
 class TestSingleLibraryFetch:
