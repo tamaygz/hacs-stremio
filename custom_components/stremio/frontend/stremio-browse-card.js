@@ -576,7 +576,7 @@ class StremioBrowseCard extends LitElement {
       }
       /* Touch devices: iOS zooms the page when focusing inputs under 16px */
       @media (pointer: coarse) {
-        input, select {
+        input.search-input, select.control-button {
           font-size: 16px;
         }
       }
