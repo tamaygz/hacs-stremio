@@ -263,6 +263,28 @@ handover_to_apple_tv:
           min: 0
           max: 60
           unit_of_measurement: s
+    title:
+      name: Title
+      description: Title shown as now playing until Stremio has it (cards send it).
+      required: false
+      selector:
+        text:
+    poster:
+      name: Poster
+      description: Poster image URL shown as now playing (cards send it).
+      required: false
+      selector:
+        text:
+    track_progress:
+      name: Save progress to Stremio
+      description: >-
+        For VLC handovers with a media_id (and season/episode for series), save
+        VLC's position on the Apple TV to Stremio while it plays, and mark the
+        title watched near the end.
+      required: false
+      default: true
+      selector:
+        boolean:
     config_entry_id:
       name: Config Entry ID
       description: Optional Stremio config entry ID to target in multi-entry setups.

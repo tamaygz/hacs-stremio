@@ -507,6 +507,116 @@ class TestHandoverTargetResolution:
         assert manager.handover.call_args.kwargs["wake_delay"] == 25
 
 
+class TestHandoverProgressTracking:
+    """A VLC handover with a media_id saves VLC's progress to Stremio."""
+
+    @staticmethod
+    async def _handover(hass, data, method="vlc"):
+        with (
+            patch(
+                "custom_components.stremio.playback_helpers.HandoverManager"
+            ) as mock_handover,
+            patch(
+                "custom_components.stremio.playback_helpers.async_start_tracking"
+            ) as start,
+        ):
+            mock_manager = MagicMock()
+            mock_manager.handover = AsyncMock(
+                return_value={
+                    "success": True,
+                    "method": method,
+                    "entity_id": "media_player.living_room",
+                }
+            )
+            mock_handover.return_value = mock_manager
+            hass.states.async_set("media_player.living_room", "idle")
+            await hass.services.async_call(
+                DOMAIN, SERVICE_HANDOVER_TO_APPLE_TV, data, blocking=True
+            )
+            return start
+
+    @pytest.mark.asyncio
+    async def test_vlc_handover_starts_tracking(
+        self, mock_service_hass, mock_coordinator
+    ):
+        mock_coordinator.data = {"current_watching": None}
+        await async_setup_services(mock_service_hass)
+
+        start = await self._handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.mkv",
+                "media_id": "tt0903747",
+                "media_type": "series",
+                "season": 2,
+                "episode": 3,
+            },
+        )
+
+        start.assert_called_once()
+        media = start.call_args.args[3]
+        assert (media.media_id, media.season, media.episode) == ("tt0903747", 2, 3)
+
+    @pytest.mark.asyncio
+    async def test_title_and_poster_shown_as_now_playing(
+        self, mock_service_hass, mock_coordinator
+    ):
+        mock_coordinator.data = {"current_watching": None}
+        await async_setup_services(mock_service_hass)
+
+        await self._handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.mkv",
+                "media_id": "tt1",
+                "title": "Film",
+                "poster": "https://img.example/p.jpg",
+            },
+        )
+
+        media_info = mock_coordinator.set_current_media.call_args.args[0]
+        assert media_info["title"] == "Film"
+        assert media_info["poster"] == "https://img.example/p.jpg"
+
+    @pytest.mark.asyncio
+    async def test_track_progress_off(self, mock_service_hass, mock_coordinator):
+        mock_coordinator.data = {"current_watching": None}
+        await async_setup_services(mock_service_hass)
+
+        start = await self._handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.mkv",
+                "media_id": "tt1",
+                "track_progress": False,
+            },
+        )
+
+        start.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_airplay_handover_not_tracked(
+        self, mock_service_hass, mock_coordinator
+    ):
+        mock_coordinator.data = {"current_watching": None}
+        await async_setup_services(mock_service_hass)
+
+        start = await self._handover(
+            mock_service_hass,
+            {
+                "device_id": "media_player.living_room",
+                "stream_url": "https://example.com/a.m3u8",
+                "media_id": "tt1",
+            },
+            method="airplay",
+        )
+
+        start.assert_not_called()
+
+
 class TestServiceRegistration:
     """Tests for service registration."""
 

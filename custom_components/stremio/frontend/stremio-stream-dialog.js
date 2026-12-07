@@ -390,6 +390,26 @@ class StremioStreamDialog extends LitElement {
     if (this.appleTvEntity) {
       data.device_id = this.appleTvEntity;
     }
+    // Lets the integration record the title in Stremio's Continue Watching
+    // and save progress while VLC plays
+    const media = this.mediaItem || {};
+    const isSeries = media.type === 'series';
+    const season = Number(media.season);
+    const episode = Number(media.episode);
+    const hasEpisode = Number.isInteger(season) && season >= 1
+      && Number.isInteger(episode) && episode >= 1;
+    // A series needs its episode: the service rejects a series media_id without one
+    if (media.imdb_id && (!isSeries || hasEpisode)) {
+      data.media_id = media.imdb_id;
+      data.media_type = isSeries ? 'series' : 'movie';
+      if (isSeries) {
+        data.season = season;
+        data.episode = episode;
+      }
+      // Shown as now playing straight away, before Stremio has the title
+      if (media.title) data.title = String(media.title);
+      if (typeof media.poster === 'string' && media.poster) data.poster = media.poster;
+    }
     // Waking a sleeping Apple TV and waiting for VLC can take up to a minute
     this._handingOver = true;
     this.hass.callService('stremio', 'handover_to_apple_tv', data).then(() => {

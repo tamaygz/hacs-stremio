@@ -53,6 +53,9 @@ ATTR_DEVICE_ID = "device_id"
 ATTR_STREAM_URL = "stream_url"
 ATTR_METHOD = "method"
 ATTR_WAKE_DELAY = "wake_delay"
+ATTR_TRACK_PROGRESS = "track_progress"
+ATTR_TITLE = "title"
+ATTR_POSTER = "poster"
 ATTR_GENRE = "genre"
 ATTR_SKIP = "skip"
 ATTR_CATALOG_TYPE = "catalog_type"
@@ -112,6 +115,9 @@ HANDOVER_SCHEMA = ENTRY_SCHEMA.extend(
         vol.Optional(ATTR_MEDIA_ID): cv.string,
         vol.Optional(ATTR_STREAM_URL): cv.string,
         vol.Optional(ATTR_METHOD): vol.In(["auto", "airplay", "vlc", "direct"]),
+        vol.Optional(ATTR_TRACK_PROGRESS, default=True): cv.boolean,
+        vol.Optional(ATTR_TITLE): cv.string,
+        vol.Optional(ATTR_POSTER): cv.string,
         vol.Optional(ATTR_WAKE_DELAY): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=60)  # type: ignore[arg-type]
         ),
@@ -476,6 +482,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if media_id:
             _validate_series_fields(media_type, season, episode)
 
+        # What the card knows about the title, shown as now playing straight away
+        media_info = None
+        if media_id and (call.data.get(ATTR_TITLE) or call.data.get(ATTR_POSTER)):
+            media_info = {
+                "imdb_id": media_id,
+                "type": media_type,
+                "season": season,
+                "episode": episode,
+                "title": call.data.get(ATTR_TITLE),
+                "poster": call.data.get(ATTR_POSTER),
+            }
+
         await async_handover(
             hass,
             coordinator,
@@ -489,6 +507,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             episode=episode,
             method=call.data.get(ATTR_METHOD),
             wake_delay=call.data.get(ATTR_WAKE_DELAY, DEFAULT_WAKE_DELAY),
+            track_progress=call.data.get(ATTR_TRACK_PROGRESS, True),
+            media_info=media_info,
         )
 
     def _playback_handler(client_method: str, action: str):
