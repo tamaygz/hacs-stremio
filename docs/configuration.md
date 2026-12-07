@@ -58,10 +58,22 @@ Access via: Settings → Devices & Services → Stremio → Configure
   - `auto`: Automatically select best method (recommended)
   - `airplay`: Native AirPlay streaming (requires pyatv)
   - `direct`: Direct URL handover (may work for HLS streams)
-  - Note: VLC deep links do NOT work on tvOS!
+  - `vlc`: Opens the stream in VLC on the Apple TV (MKV, WebM and other containers)
+  - `auto` sends MKV and WebM to VLC, so VLC needs to be set up (below)
 
 - **Apple TV Entity ID**: The media_player entity for direct handover
   - Example: `media_player.apple_tv_living_room`
+
+#### VLC Handover
+
+The VLC method opens the stream in VLC for tvOS with a `vlc-x-callback://` link,
+sent through the Apple TV integration's `media_player.play_media`. It needs:
+
+- **VLC** installed on the Apple TV (App Store: "VLC media player")
+- The Apple TV set up in Home Assistant's **Apple TV integration** and paired with
+  the **Companion** protocol (Settings → Devices & Services → Apple TV → Configure).
+  Without Companion pairing the integration can't launch apps.
+- The **Apple TV Entity ID** option set, or `device_id` in the service call
 
 ## YAML Configuration
 

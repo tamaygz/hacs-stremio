@@ -89,12 +89,12 @@ service: stremio.refresh_library
 Stream content to Apple TV. When successful, the integration automatically triggers a data refresh after 10 seconds to update the continue watching list with any progress updates from Stremio's backend.
 
 **Parameters:**
-- `device_id` (required): Apple TV media player entity
+- `device_id` (optional): Apple TV media player entity. If omitted, the Apple TV from the integration options is used (entity, AirPlay device name, or discovery). An entity that doesn't exist is an error; it never falls back to another TV.
 - `media_id` (optional): IMDb ID to play (defaults to current watching)
 - `stream_url` (optional): Direct stream URL
 - `media_type` (optional): "movie" (default) or "series"
 - `season` / `episode` (optional): Required when `media_type` is "series"
-- `method` (optional): "auto", "airplay", "direct", or "vlc"
+- `method` (optional): "auto", "airplay", "direct", or "vlc". `auto` sends HLS and MP4 to the native player and MKV/WebM to VLC (see [VLC handover](configuration.md#vlc-handover)).
 
 **Refresh Behavior:**
 After a successful handover, the integration waits 10 seconds (to allow Stremio's backend to sync watch progress) and then automatically refreshes the continue watching list and other data from the API.
