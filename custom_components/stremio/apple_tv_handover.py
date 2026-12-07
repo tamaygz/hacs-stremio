@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .url_helpers import redact_url
+from .url_helpers import redact_url, safe_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -257,8 +257,8 @@ class HandoverManager:
                 return self._discovered_devices
 
             except Exception as err:
-                _LOGGER.error("Error discovering Apple TV devices: %s", err)
-                raise HandoverError(f"Discovery failed: {err}") from err
+                _LOGGER.error("Error discovering Apple TV devices: %s", safe_error(err))
+                raise HandoverError(f"Discovery failed: {safe_error(err)}") from err
 
     async def get_device_by_name(self, device_name: str) -> Any:
         """Get an Apple TV device configuration by name.
@@ -434,8 +434,10 @@ class HandoverManager:
         except HandoverError:
             raise
         except Exception as err:
-            _LOGGER.error("AirPlay handover failed: %s", err)
-            raise AppleTVConnectionError(f"AirPlay handover failed: {err}") from err
+            _LOGGER.error("AirPlay handover failed: %s", safe_error(err))
+            raise AppleTVConnectionError(
+                f"AirPlay handover failed: {safe_error(err)}"
+            ) from err
 
     def generate_vlc_deep_link(
         self,
@@ -523,8 +525,8 @@ class HandoverManager:
             return True
 
         except Exception as err:
-            _LOGGER.error("VLC handover failed: %s", err)
-            raise HandoverError(f"VLC handover failed: {err}") from err
+            _LOGGER.error("VLC handover failed: %s", safe_error(err))
+            raise HandoverError(f"VLC handover failed: {safe_error(err)}") from err
 
     async def handover_direct(
         self,
@@ -640,8 +642,8 @@ class HandoverManager:
                     "The stream server may be slow or unreachable from Apple TV."
                 ) from err
 
-            _LOGGER.error("Direct handover failed: %s", err)
-            raise HandoverError(f"Direct handover failed: {err}") from err
+            _LOGGER.error("Direct handover failed: %s", safe_error(err))
+            raise HandoverError(f"Direct handover failed: {safe_error(err)}") from err
 
     async def handover(
         self,
@@ -752,26 +754,27 @@ class HandoverManager:
                             result["success"] = True
                             result["method"] = "airplay"
                             result["fallback"] = True
-                            result["original_error"] = str(direct_err)
+                            result["original_error"] = safe_error(direct_err)
                             _LOGGER.info(
                                 "AirPlay fallback successful after direct handover failed"
                             )
                             return result
                         except Exception as airplay_err:
                             _LOGGER.error(
-                                "AirPlay fallback also failed: %s", airplay_err
+                                "AirPlay fallback also failed: %s",
+                                safe_error(airplay_err),
                             )
                             # Re-raise the original direct error with additional context
                             raise HandoverError(
-                                f"Direct handover failed ({direct_err}) and AirPlay "
-                                f"fallback also failed ({airplay_err}). "
+                                f"Direct handover failed ({safe_error(direct_err)}) and "
+                                f"AirPlay fallback also failed ({safe_error(airplay_err)}). "
                                 f"Please check your stream URL and Apple TV configuration."
                             ) from direct_err
                     # No fallback available or different error, re-raise
                     raise
 
         except Exception as err:
-            result["error"] = str(err)
+            result["error"] = safe_error(err)
             raise
 
         return result

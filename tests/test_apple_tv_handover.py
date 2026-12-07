@@ -186,3 +186,26 @@ class TestRecommendedMethod:
                 _manager().get_recommended_method("https://x/a.m3u8")
                 == HandoverMethod.AIRPLAY
             )
+
+
+class TestHandoverViaVlcErrors:
+    """A failed VLC launch names the target but never the link."""
+
+    async def test_error_has_entity_but_no_url(self, caplog):
+        hass = MagicMock()
+        hass.states.get.return_value = MagicMock(state="idle")
+        hass.services.async_call = AsyncMock(
+            side_effect=RuntimeError(
+                "Could not resolve ['vlc-x-callback://x-callback-url/stream?url=SECRET']"
+            )
+        )
+        caplog.set_level(logging.DEBUG, logger=HANDOVER_LOGGER)
+
+        with pytest.raises(HandoverError) as err:
+            await HandoverManager(hass).handover_via_vlc(
+                "media_player.media_apple_tv", "https://debrid.example/SECRET/a.mkv"
+            )
+
+        assert "SECRET" not in str(err.value)
+        assert "://" not in str(err.value)
+        assert "SECRET" not in caplog.text

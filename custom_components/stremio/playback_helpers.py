@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
 )
 from .stremio_client import StremioAuthError, StremioClient, StremioConnectionError
+from .url_helpers import safe_error
 
 if TYPE_CHECKING:
     from .coordinator import StremioDataUpdateCoordinator
@@ -178,7 +179,9 @@ async def async_handover(
                 episode=episode,
             )
         except StremioConnectionError as err:
-            raise HomeAssistantError(f"Failed to get stream URL: {err}") from err
+            raise HomeAssistantError(
+                f"Failed to get stream URL: {safe_error(err)}"
+            ) from err
         if streams:
             stream_url = streams[0].get("url")
 
@@ -217,7 +220,7 @@ async def async_handover(
             title=title,
         )
     except HandoverError as err:
-        raise HomeAssistantError(f"Handover failed: {err}") from err
+        raise HomeAssistantError(f"Handover failed: {safe_error(err)}") from err
     _LOGGER.info("Handover result: %s", result)
 
     coordinator.set_current_media(media_info, stream_url)
