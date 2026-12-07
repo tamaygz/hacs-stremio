@@ -95,6 +95,7 @@ Stream content to Apple TV. When successful, the integration automatically trigg
 - `media_type` (optional): "movie" (default) or "series"
 - `season` / `episode` (optional): Required when `media_type` is "series"
 - `method` (optional): "auto", "airplay", "direct", or "vlc". `auto` sends HLS and MP4 to the native player and MKV/WebM to VLC (see [VLC handover](configuration.md#vlc-handover)).
+- `wake_delay` (optional, VLC only, 0–60 s, default 3): If the Apple TV is off or in standby, the handover turns it on, waits until it reports awake (up to 30 s), then waits `wake_delay` seconds before launching VLC. If VLC doesn't come to the front within 8 s, the link is resent, up to 2 more times. The call returns only after this, so with a sleeping Apple TV it can take up to about a minute.
 
 **Refresh Behavior:**
 After a successful handover, the integration waits 10 seconds (to allow Stremio's backend to sync watch progress) and then automatically refreshes the continue watching list and other data from the API.
